@@ -83,8 +83,12 @@ fn knee(x: f64, a: f64, l: f64) -> f64 {
     }
 }
 
-/// A separable Gaussian of σ `sigma` texels, wrapped or with clamped edges.
-fn blur(h: &[f64], w: usize, hgt: usize, sigma: f64, wrap: bool) -> Vec<f64> {
+/// A separable Gaussian of σ `sigma` texels, wrapped or with clamped edges. Rows run in parallel, and the column
+/// pass adds whole rows, tap by tap: a σ of 128 at 4096 took 70 s one texel at a time.
+pub(crate) fn blur(h: &[f64], w: usize, hgt: usize, sigma: f64, wrap: bool) -> Vec<f64> {
+    if w == 0 || hgt == 0 {
+        return Vec::new();
+    }
     let r = (3.0 * sigma).ceil() as isize;
     let k: Vec<f64> = (-r..=r).map(|i| (-(i * i) as f64 / (2.0 * sigma * sigma)).exp()).collect();
     let sum: f64 = k.iter().sum();
@@ -93,17 +97,19 @@ fn blur(h: &[f64], w: usize, hgt: usize, sigma: f64, wrap: bool) -> Vec<f64> {
         false => i.clamp(0, n as isize - 1) as usize,
     };
     let mut tmp = vec![0.0; h.len()];
-    for y in 0..hgt {
-        for x in 0..w {
-            tmp[y * w + x] = (-r..=r).map(|i| k[(i + r) as usize] * h[y * w + at(x as isize + i, w)]).sum::<f64>() / sum;
+    tmp.par_chunks_mut(w).zip(h.par_chunks(w)).for_each(|(out, row)| {
+        for (x, o) in out.iter_mut().enumerate() {
+            *o = (-r..=r).map(|i| k[(i + r) as usize] * row[at(x as isize + i, w)]).sum::<f64>() / sum;
         }
-    }
+    });
     let mut out = vec![0.0; h.len()];
-    for y in 0..hgt {
-        for x in 0..w {
-            out[y * w + x] = (-r..=r).map(|i| k[(i + r) as usize] * tmp[at(y as isize + i, hgt) * w + x]).sum::<f64>() / sum;
+    out.par_chunks_mut(w).enumerate().for_each(|(y, out)| {
+        for i in -r..=r {
+            let (tap, row) = (k[(i + r) as usize], &tmp[at(y as isize + i, hgt) * w..][..w]);
+            out.iter_mut().zip(row).for_each(|(o, v)| *o += tap * v);
         }
-    }
+        out.iter_mut().for_each(|o| *o /= sum);
+    });
     out
 }
 
@@ -313,6 +319,39 @@ pub(crate) mod tests {
             from_normal: false,
             report: MasterReport::default(),
         }
+    }
+
+    /// The blur by its definition: rows then columns, each tap summed in order.
+    fn blur_by_definition(h: &[f64], w: usize, hgt: usize, sigma: f64, wrap: bool) -> Vec<f64> {
+        let r = (3.0 * sigma).ceil() as isize;
+        let k: Vec<f64> = (-r..=r).map(|i| (-(i * i) as f64 / (2.0 * sigma * sigma)).exp()).collect();
+        let sum: f64 = k.iter().sum();
+        let at = |i: isize, n: usize| match wrap {
+            true => i.rem_euclid(n as isize) as usize,
+            false => i.clamp(0, n as isize - 1) as usize,
+        };
+        let pass = |src: &[f64], dx: isize, dy: isize| -> Vec<f64> {
+            (0..hgt)
+                .flat_map(|y| (0..w).map(move |x| (x, y)))
+                .map(|(x, y)| {
+                    (-r..=r)
+                        .map(|i| k[(i + r) as usize] * src[at(y as isize + i * dy, hgt) * w + at(x as isize + i * dx, w)])
+                        .sum::<f64>()
+                        / sum
+                })
+                .collect()
+        };
+        pass(&pass(h, 1, 0), 0, 1)
+    }
+
+    #[test]
+    fn blur_is_the_separable_gaussian_of_its_definition() {
+        let (w, hgt) = (37, 23);
+        let h: Vec<f64> = (0..w * hgt).map(|i| ((i * 7919 % 1009) as f64 / 1009.0).powi(3) * 40.0 - 3.0).collect();
+        for (sigma, wrap) in [(0.4, true), (2.5, true), (2.5, false), (20.0, true), (20.0, false)] {
+            assert_eq!(blur(&h, w, hgt, sigma, wrap), blur_by_definition(&h, w, hgt, sigma, wrap), "sigma {sigma}, wrap {wrap}");
+        }
+        assert!(blur(&[], 0, 0, 2.0, true).is_empty());
     }
 
     /// A ramp from −5 to 5 texels in x, and every 500th texel 250 texels high.

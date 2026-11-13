@@ -10,6 +10,7 @@ pub mod preview_maps;
 pub mod resample;
 pub mod restart;
 pub mod rnm;
+pub mod rough;
 pub mod save;
 pub mod settle;
 pub mod tab;

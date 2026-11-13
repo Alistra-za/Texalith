@@ -26,7 +26,7 @@ pub fn out_name(base: &str, kind: MapKind) -> String {
         MapKind::Ao => "ao",
         MapKind::Curvature => "curvature",
         MapKind::Cavity => "cavity",
-        MapKind::Rnm | MapKind::Cube => unreachable!("RNM and Cube are not From normal outputs"),
+        MapKind::Rnm | MapKind::Cube | MapKind::Roughness => unreachable!("RNM, Cube and Roughness are not From normal outputs"),
     };
     format!("{base}_{suffix}.png")
 }

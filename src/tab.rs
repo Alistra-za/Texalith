@@ -240,7 +240,7 @@ fn purpose(k: MapKind) -> &'static str {
         MapKind::Ao => PURPOSE_AO,
         MapKind::Curvature => PURPOSE_CURVATURE,
         MapKind::Cavity => PURPOSE_CAVITY,
-        MapKind::Rnm | MapKind::Cube => unreachable!("RNM and Cube are not From normal outputs"),
+        MapKind::Rnm | MapKind::Cube | MapKind::Roughness => unreachable!("RNM, Cube and Roughness are not From normal outputs"),
     }
 }
 

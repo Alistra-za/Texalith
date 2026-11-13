@@ -17,6 +17,7 @@ pub enum MapKind {
     Cavity,
     Rnm,
     Cube,
+    Roughness,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

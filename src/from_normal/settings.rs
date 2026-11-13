@@ -34,7 +34,7 @@ impl Ticks {
             MapKind::Ao => &mut self.ao,
             MapKind::Curvature => &mut self.curvature,
             MapKind::Cavity => &mut self.cavity,
-            MapKind::Rnm | MapKind::Cube => unreachable!("RNM and Cube are not From normal outputs"),
+            MapKind::Rnm | MapKind::Cube | MapKind::Roughness => unreachable!("RNM, Cube and Roughness are not From normal outputs"),
         }
     }
 }
@@ -105,7 +105,7 @@ impl Settings {
             }),
             MapKind::Curvature => json!({ "line_texels": self.curvature.line_texels, "contrast": self.curvature.contrast }),
             MapKind::Cavity => json!({ "crevice_texels": self.crevice_at(width), "surface_depth": self.ao.surface_depth }),
-            MapKind::Rnm | MapKind::Cube => unreachable!("RNM and Cube are not From normal outputs"),
+            MapKind::Rnm | MapKind::Cube | MapKind::Roughness => unreachable!("RNM, Cube and Roughness are not From normal outputs"),
         };
         json!({
             "size": self.master.size,

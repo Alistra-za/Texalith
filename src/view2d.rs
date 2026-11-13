@@ -26,6 +26,7 @@ pub fn name(k: MapKind) -> &'static str {
         MapKind::Cavity => "Cavity",
         MapKind::Rnm => "RNM normal",
         MapKind::Cube => "Cubemap",
+        MapKind::Roughness => "Roughness",
     }
 }
 
@@ -43,7 +44,7 @@ fn gray(out: &Outputs, k: MapKind) -> Option<&Gray> {
         MapKind::Ao => out.ao.as_ref(),
         MapKind::Curvature => out.curvature.as_ref(),
         MapKind::Cavity => out.cavity.as_ref(),
-        MapKind::Rnm | MapKind::Cube => unreachable!("RNM and Cube are not From normal outputs"),
+        MapKind::Rnm | MapKind::Cube | MapKind::Roughness => unreachable!("RNM, Cube and Roughness are not From normal outputs"),
     }
 }
 
