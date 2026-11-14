@@ -98,6 +98,24 @@ pub fn normal_only(size: (u32, u32), px: &[[f32; 4]]) -> Maps {
     HashMap::from([("n", dds_rgba8(w as u32, h as u32, &n, false))])
 }
 
+/// The `a` slot: stored colour as sRGB (DXGI 29), alpha 255.
+pub fn albedo_dds(size: (u32, u32), px: &[[f32; 4]]) -> Vec<u8> {
+    let a: Vec<[u8; 4]> = px.iter().map(|p| [byte(p[0]), byte(p[1]), byte(p[2]), 255]).collect();
+    dds_rgba8(size.0, size.1, &a, true)
+}
+
+/// The `n` slot: alpha 255, green as `1 - g` when `flip_green`.
+pub fn normal_dds(size: (u32, u32), px: &[[f32; 4]], flip_green: bool) -> Vec<u8> {
+    let n: Vec<[u8; 4]> = px.iter().map(|p| [byte(p[0]), byte(if flip_green { 1.0 - p[1] } else { p[1] }), byte(p[2]), 255]).collect();
+    dds_rgba8(size.0, size.1, &n, false)
+}
+
+/// The `r` slot: roughness in R, `metal` (or 0) in G, 255 in B and A.
+pub fn rough_dds(rough: &Gray, metal: Option<&[f32]>) -> Vec<u8> {
+    let px: Vec<[u8; 4]> = rough.px.iter().enumerate().map(|(i, &v)| [byte(v), metal.map_or(0, |m| byte(m[i])), 255, 255]).collect();
+    dds_rgba8(rough.width, rough.height, &px, false)
+}
+
 /// The Cubemap tab's preview map: the `e` slot only.
 pub fn cube_only(c: &engine::cube::Cube) -> Maps {
     HashMap::from([("e", crate::cube::files::preview_dds(c))])
@@ -135,6 +153,19 @@ mod tests {
             compare: None,
             preview: None,
         }
+    }
+
+    #[test]
+    fn the_roughness_tabs_maps_pack_as_the_shader_reads_them() {
+        let g = Gray { width: 2, height: 1, px: vec![0.2, 1.0] };
+        let r = rough_dds(&g, Some(&[1.0, 0.0]));
+        assert_eq!((&r[148..152], &r[152..156]), (&[51, 255, 255, 255][..], &[255, 0, 255, 255][..]));
+        assert_eq!(&rough_dds(&g, None)[148..152], &[51, 0, 255, 255]);
+        let a = albedo_dds((1, 1), &[[0.5, 2.0, f32::NAN, 0.1]]);
+        assert_eq!((u(&a, 128), &a[148..152]), (29, &[128, 255, 0, 255][..])); // sRGB; alpha is always 255
+        let n = normal_dds((1, 1), &[[0.5, 0.25, 1.0, 0.0]], true);
+        assert_eq!((u(&n, 128), &n[148..152]), (28, &[128, 191, 255, 255][..]));
+        assert_eq!(&normal_dds((1, 1), &[[0.5, 0.25, 1.0, 0.0]], false)[148..152], &[128, 64, 255, 255]);
     }
 
     #[test]

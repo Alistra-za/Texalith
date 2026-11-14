@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Roughness tab
+
+- A fourth tab makes a roughness map from an albedo and, if there is one, its normal. **Base** sets the level; five amounts (**Brightness**, **Fine detail**, **Height**, **Edges**, **Crevices**) add detail, each from -1 to 1.
+- Layers give each material of an atlas its own **Base** and amounts. A layer's mask is a picked colour or a grey image.
+- The 3D preview shows the result lit, with the albedo, the normal and the roughness bound. A mask can be shown as metal there.
+- **Save** writes `<base>_roughness.png` with the whole recipe in its marker.
+
 ## 0.1.1
 
 ### Sliders and preview

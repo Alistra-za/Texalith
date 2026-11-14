@@ -1,15 +1,95 @@
 //! The Roughness output's file name, its marker settings and its PNG.
 use super::signals::Prepared;
 use super::{Amounts, Mask, Settings};
+use crate::export::file_name;
 use crate::from_normal::files::gray_png;
 pub use crate::from_normal::files::Source;
 use crate::from_normal::maps::Gray;
 use crate::from_normal::master::Green;
-use crate::marker::MapKind;
+use crate::marker::{MapKind, MAX_SIDE};
+use crate::tab::EXTENSIONS;
+use engine::image::Rgba32F;
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 
 pub fn out_name(base: &str) -> String {
     format!("{base}_roughness.png")
+}
+
+fn file_stem(p: &Path) -> String {
+    p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// The albedo's stem without one trailing `_d`, `_diffuse`, `_albedo`, `_basecolor` or `_color` (ASCII, any case).
+/// A stem that is nothing but the suffix is kept.
+pub fn base(albedo: &Path) -> String {
+    let stem = file_stem(albedo);
+    let lower = stem.to_ascii_lowercase();
+    let cut = ["_diffuse", "_albedo", "_basecolor", "_color", "_d"].iter().find(|s| lower.ends_with(*s) && lower.len() > s.len());
+    match cut {
+        // The suffix is ASCII, so the cut is on a character boundary.
+        Some(s) => stem[..stem.len() - s.len()].to_string(),
+        None => stem,
+    }
+}
+
+/// Why the Roughness tab will not read `path` at `size`, if it will not: a side above `marker::MAX_SIDE`.
+pub fn oversize(path: &Path, size: (u32, u32)) -> Option<String> {
+    (size.0 > MAX_SIDE || size.1 > MAX_SIDE).then(|| {
+        format!("{} is {}x{}; the Roughness tab reads files up to {MAX_SIDE} on a side, so resize it first.", file_name(path), size.0, size.1)
+    })
+}
+
+/// Why the Roughness tab will not read `path` as a normal, if it will not: a model-space `_msn` name.
+pub fn refuse_normal(path: &Path) -> Option<String> {
+    file_stem(path)
+        .to_ascii_lowercase()
+        .ends_with("_msn")
+        .then(|| format!("{} is a model-space normal (_msn); the Roughness tab reads tangent-space normals only.", file_name(path)))
+}
+
+/// The file `<base>_n.<ext>` in the albedo's folder; between two extensions the earlier in `tab::EXTENSIONS` wins.
+pub fn sibling_normal(albedo: &Path) -> Option<PathBuf> {
+    let want = format!("{}_n", base(albedo).to_lowercase());
+    let entries = std::fs::read_dir(albedo.parent()?).ok()?;
+    entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p != albedo && p.is_file() && file_stem(p).to_lowercase() == want)
+        .filter_map(|p| {
+            let ext = p.extension()?.to_string_lossy().to_ascii_lowercase();
+            // The name breaks a tie between two spellings of one extension, so the answer does not depend on the
+            // folder's listing order.
+            Some(((EXTENSIONS.iter().position(|e| *e == ext)?, file_name(&p)), p))
+        })
+        .min_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, p)| p)
+}
+
+/// The mean stored colour of a square of texels round `uv` (0 to 1 across and down), each channel clamped to 0..1
+/// and a non-finite one read as 0. The square's side is `max(1, width / 340)`, about the width of the blur a colour
+/// mask is measured on; it is cut at the image's edges.
+pub fn pick_colour(albedo: &Rgba32F, uv: [f32; 2]) -> [f32; 3] {
+    let (w, h) = (i64::from(albedo.width), i64::from(albedo.height));
+    if w == 0 || h == 0 {
+        return [0.0; 3];
+    }
+    let side = (w / 340).max(1);
+    let span = |t: f32, n: i64| {
+        let first = ((f64::from(t) * n as f64).floor() as i64).clamp(0, n - 1) - side / 2;
+        first.max(0)..(first + side).min(n)
+    };
+    let (mut sum, mut count) = ([0.0f64; 3], 0.0f64);
+    for y in span(uv[1], h) {
+        for x in span(uv[0], w) {
+            let t = albedo.px[(y * w + x) as usize];
+            for c in 0..3 {
+                sum[c] += if t[c].is_finite() { f64::from(t[c].clamp(0.0, 1.0)) } else { 0.0 };
+            }
+            count += 1.0;
+        }
+    }
+    sum.map(|s| (s / count) as f32)
 }
 
 /// An f32 setting as the marker stores it: the shortest decimal that reads back as the same f32, so 0.6 is
@@ -83,7 +163,74 @@ mod tests {
     use crate::from_normal::master::{Green, MasterReport};
     use crate::rough::signals::Prepared;
     use crate::rough::{Amounts, Layer, Mask, Settings, DARK_RECESSED};
-    use std::path::PathBuf;
+    use engine::image::Rgba32F;
+    use std::path::{Path, PathBuf};
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("texalith-rough-files-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn the_base_drops_one_colour_suffix() {
+        let b = |n: &str| base(Path::new(n));
+        assert_eq!([b("C:/t/rock.png"), b("C:/t/Rock_d.dds"), b("C:/t/rock_Diffuse.png"), b("C:/t/rock_albedo.tga")], ["rock", "Rock", "rock", "rock"]);
+        assert_eq!([b("C:/t/rock_basecolor.png"), b("C:/t/rock_color.png"), b("C:/t/_d.png"), b("C:/t/rock_n.png")], ["rock", "rock", "_d", "rock_n"]);
+        // One suffix only.
+        assert_eq!(b("C:/t/rock_albedo_d.png"), "rock_albedo");
+        assert_eq!(out_name(&b("C:/t/rock_d.png")), "rock_roughness.png");
+    }
+
+    #[test]
+    fn a_side_over_8192_is_refused_and_8192_is_read() {
+        let p = Path::new("C:/t/big.png");
+        assert_eq!(oversize(p, (8192, 8192)), None);
+        assert_eq!(oversize(p, (8193, 4)).unwrap(), "big.png is 8193x4; the Roughness tab reads files up to 8192 on a side, so resize it first.");
+        assert!(oversize(p, (4, 8193)).is_some());
+    }
+
+    #[test]
+    fn an_msn_name_is_refused_as_a_normal() {
+        assert!(refuse_normal(Path::new("C:/t/body_MSN.dds")).unwrap().starts_with("body_MSN.dds is a model-space normal (_msn)"));
+        assert_eq!(refuse_normal(Path::new("C:/t/body_n.dds")), None);
+    }
+
+    #[test]
+    fn the_normal_beside_the_albedo_is_found() {
+        // The .png wins over the .tga: it is earlier in EXTENSIONS. rock2_n.png is not rock's.
+        let d = dir("sibling");
+        for f in ["rock_d.png", "rock_n.tga", "rock_n.png", "rock2_n.png", "rock_n.txt"] {
+            std::fs::write(d.join(f), b"x").unwrap();
+        }
+        assert_eq!(sibling_normal(&d.join("rock_d.png")), Some(d.join("rock_n.png")));
+        let alone = dir("alone");
+        for f in ["rock_d.png", "rock2_n.png"] {
+            std::fs::write(alone.join(f), b"x").unwrap();
+        }
+        assert_eq!(sibling_normal(&alone.join("rock_d.png")), None);
+        // An albedo that is itself named like the normal is not its own normal.
+        let own = dir("own");
+        std::fs::write(own.join("rock_n.png"), b"x").unwrap();
+        assert_eq!(sibling_normal(&own.join("rock_n.png")), None);
+    }
+
+    #[test]
+    fn a_pick_is_the_mean_of_its_square() {
+        // 680 wide: the square is 2 texels wide. Columns 339 and 340 are red and blue, the rest green.
+        let (red, green, blue) = ([1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]);
+        let px = (0..680 * 4).map(|i| match i % 680 { 339 => red, 340 => blue, _ => green }).collect();
+        let img = Rgba32F { width: 680, height: 4, px };
+        assert_eq!(pick_colour(&img, [340.0 / 680.0, 0.5]), [0.5, 0.0, 0.5]);
+        // Cut at the image's edges.
+        assert_eq!(pick_colour(&img, [0.0, 0.5]), [0.0, 1.0, 0.0]);
+        assert_eq!(pick_colour(&img, [1.0, 0.5]), [0.0, 1.0, 0.0]);
+        assert_eq!(pick_colour(&img, [f32::NAN, -3.0]), [0.0, 1.0, 0.0]);
+        let odd = Rgba32F::new(4, 4, [f32::NAN, 2.0, -1.0, 1.0]);
+        assert_eq!(pick_colour(&odd, [0.5, 0.5]), [0.0, 1.0, 0.0]);
+        assert_eq!(pick_colour(&Rgba32F { width: 0, height: 0, px: vec![] }, [0.5, 0.5]), [0.0; 3]);
+    }
 
     /// What `settings_json` reads from a `Prepared`: the edges and the master's report.
     fn prepared(wrap: bool, report: Option<MasterReport>) -> Prepared {
@@ -175,7 +322,7 @@ mod tests {
     #[test]
     fn the_same_inputs_and_settings_give_the_same_file() {
         use crate::from_normal::master::Edges;
-        use crate::rough::mix::mix;
+        use crate::rough::mix::{layer_mask, mix};
         use crate::rough::signals::prepare;
         use crate::rough::testkit::{no, pair};
         // Everything from the inputs to the bytes, twice: a sum whose order changed between runs would show here.
@@ -186,7 +333,7 @@ mod tests {
             let amounts = Amounts { brightness: 0.5, fine_detail: 0.5, height: 0.5, edges: -0.5, crevices: 0.5 };
             let s = Settings { layers: vec![top, Layer { mask: Mask::Whole, base: 0.6, amounts }], soften: 1.0, lowest: 0.04, highest: 1.0 };
             let out = mix(&p, &[None, None], &s);
-            assert!(out.masks[0].iter().any(|&v| v > 0.0 && v < 1.0), "the colour mask is not soft");
+            assert!(layer_mask(&p, &s.layers[0].mask, None).unwrap().iter().any(|&v| v > 0.0 && v < 1.0), "the colour mask is not soft");
             rough_png(&out.rough, &src("rock.png", "aa"), settings_json(&s, &p, Some(&src("rock_n.png", "bb")), &[None, None]))
         };
         let first = file();

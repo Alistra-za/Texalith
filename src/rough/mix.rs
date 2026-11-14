@@ -3,51 +3,63 @@ use super::signals::Prepared;
 use super::{mask, Mask, Settings, SCALE};
 use crate::from_normal::maps::{blur, Gray};
 use rayon::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub struct Output {
     pub rough: Gray,
-    /// One mask per layer, in `settings.layers` order, for Show mask.
-    pub masks: Vec<Vec<f32>>,
     pub mean: f32,
     pub p05: f32,
     pub p95: f32,
 }
 
-/// `planes[i]` is the mask image of `layers[i]`; an `Image` layer with no plane has an empty mask.
-pub fn mix(p: &Prepared, planes: &[Option<&Gray>], s: &Settings) -> Output {
+/// The mask of one layer at `p.size`. `None` for `Mask::Whole`. An `Image` mask with no plane is all zeros.
+pub fn layer_mask(p: &Prepared, mask: &Mask, plane: Option<&Gray>) -> Option<Vec<f32>> {
+    match mask {
+        Mask::Whole => None,
+        Mask::Colour { rgb, tolerance, softness } => Some(mask::colour(p, *rgb, *tolerance, *softness)),
+        Mask::Image { invert, .. } => Some(match plane {
+            Some(plane) => mask::image(plane, p.size, *invert),
+            None => vec![0.0; p.size.0 as usize * p.size.1 as usize],
+        }),
+    }
+}
+
+/// `masks[i]` is `layer_mask` of `s.layers[i]`. `None` when `cancel` is set; it is read before each layer and
+/// before Soften.
+pub fn mix_masks(p: &Prepared, masks: &[Option<&[f32]>], s: &Settings, cancel: &AtomicBool) -> Option<Output> {
     let (w, h) = (p.size.0 as usize, p.size.1 as usize);
     let n = w * h;
     let mut out = vec![0.0f32; n];
-    let mut masks = Vec::with_capacity(s.layers.len());
     for (i, layer) in s.layers.iter().enumerate().rev() {
-        let m = match &layer.mask {
-            Mask::Whole => vec![1.0; n],
-            Mask::Colour { rgb, tolerance, softness } => mask::colour(p, *rgb, *tolerance, *softness),
-            Mask::Image { invert, .. } => match planes.get(i).copied().flatten() {
-                Some(plane) => mask::image(plane, p.size, *invert),
-                None => vec![0.0; n],
-            },
-        };
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        // No mask is the whole texture: every weight is 1.
+        let m = masks.get(i).copied().flatten();
         // Summed in texel order, not with rayon: a parallel sum changes with the thread split, and the same recipe
         // must give the same bytes.
-        let weight: f64 = m.iter().map(|&v| f64::from(v)).sum();
+        let weight: f64 = m.map_or(n as f64, |m| m.iter().map(|&v| f64::from(v)).sum());
         // value = base + Σ pull × (signal − its mean under the mask), with the means folded into `offset`.
         let pull = layer.amounts.array().map(|a| a * SCALE);
         let mut offset = layer.base;
         for (k, signal) in p.signals.iter().enumerate() {
-            let mean = match weight < 1e-6 {
-                true => 0.0,
-                false => m.iter().zip(signal).map(|(&a, &b)| f64::from(a) * f64::from(b)).sum::<f64>() / weight,
+            let sum: f64 = match m {
+                _ if weight < 1e-6 => 0.0,
+                Some(m) => m.iter().zip(signal).map(|(&a, &b)| f64::from(a) * f64::from(b)).sum(),
+                None => signal.iter().map(|&b| f64::from(b)).sum(),
             };
+            let mean = if weight < 1e-6 { 0.0 } else { sum / weight };
             offset -= pull[k] * mean as f32;
         }
-        out.par_iter_mut().enumerate().for_each(|(j, o)| {
-            let value = offset + (0..5).map(|k| pull[k] * p.signals[k][j]).sum::<f32>();
-            *o = *o * (1.0 - m[j]) + value * m[j];
-        });
-        masks.push(m);
+        let value = |j: usize| offset + (0..5).map(|k| pull[k] * p.signals[k][j]).sum::<f32>();
+        match m {
+            Some(m) => out.par_iter_mut().enumerate().for_each(|(j, o)| *o = *o * (1.0 - m[j]) + value(j) * m[j]),
+            None => out.par_iter_mut().enumerate().for_each(|(j, o)| *o = value(j)),
+        }
     }
-    masks.reverse();
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
     if s.soften > 0.0 {
         let wide: Vec<f64> = out.iter().map(|&v| f64::from(v)).collect();
         let sigma = f64::from(s.soften) * w as f64 / 1024.0;
@@ -64,7 +76,14 @@ pub fn mix(p: &Prepared, planes: &[Option<&Gray>], s: &Settings) -> Output {
         _ => *sorted.select_nth_unstable_by((n - 1) * pct / 100, f32::total_cmp).1,
     };
     let (p05, p95) = (pick(5), pick(95));
-    Output { rough: Gray { width: p.size.0, height: p.size.1, px: out }, masks, mean, p05, p95 }
+    Some(Output { rough: Gray { width: p.size.0, height: p.size.1, px: out }, mean, p05, p95 })
+}
+
+/// `planes[i]` is the mask image of `layers[i]`; an `Image` layer with no plane has an empty mask.
+pub fn mix(p: &Prepared, planes: &[Option<&Gray>], s: &Settings) -> Output {
+    let made: Vec<Option<Vec<f32>>> = s.layers.iter().enumerate().map(|(i, l)| layer_mask(p, &l.mask, planes.get(i).copied().flatten())).collect();
+    let refs: Vec<Option<&[f32]>> = made.iter().map(|m| m.as_deref()).collect();
+    mix_masks(p, &refs, s, &AtomicBool::new(false)).expect("the flag is never set")
 }
 
 #[cfg(test)]
@@ -129,13 +148,61 @@ mod tests {
         Gray { width: side, height: side, px }
     }
 
+    fn three_layers() -> (Prepared, Gray, Settings) {
+        let (a, n, plane, s) = crate::rough::testkit::three_layers();
+        (prep(&a, &n), plane, s)
+    }
+
+    #[test]
+    fn a_three_layer_recipe_keeps_its_bytes() {
+        use sha2::{Digest, Sha256};
+        let (p, plane, s) = three_layers();
+        let o = mix(&p, &[None, Some(&plane), None], &s);
+        let bytes: Vec<u8> = o.rough.px.iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert!(layer_mask(&p, &s.layers[0].mask, None).unwrap().iter().any(|&v| v > 0.0 && v < 1.0), "the colour mask is not soft");
+        assert_eq!(format!("{:x}", Sha256::digest(&bytes)), "c5862d7086aabd7d5212c6280dd2077677b35ae3a08570464790effc337e6032");
+        assert_eq!([o.mean, o.p05, o.p95].map(f32::to_bits), [1050528864, 1040299583, 1057086587]);
+    }
+
+    #[test]
+    fn a_whole_layer_has_no_mask_plane() {
+        assert_eq!(layer_mask(&prep_pair(64), &Mask::Whole, None), None);
+    }
+
+    #[test]
+    fn an_image_mask_is_its_plane_and_zeros_without_one() {
+        let p = prep_pair(64);
+        let plane = Gray { width: 64, height: 64, px: (0..64 * 64).map(|i| (i % 64) as f32 / 63.0).collect() };
+        let m = Mask::Image { invert: false, metal: false };
+        assert_eq!(layer_mask(&p, &m, Some(&plane)), Some(plane.px.clone()));
+        assert_eq!(layer_mask(&p, &m, None), Some(vec![0.0; 64 * 64]));
+    }
+
+    #[test]
+    fn mix_masks_gives_what_mix_gives() {
+        let (p, plane, s) = three_layers();
+        let planes = [None, Some(&plane), None];
+        let made: Vec<Option<Vec<f32>>> = s.layers.iter().zip(planes).map(|(l, pl)| layer_mask(&p, &l.mask, pl)).collect();
+        let refs: Vec<Option<&[f32]>> = made.iter().map(|m| m.as_deref()).collect();
+        let a = mix_masks(&p, &refs, &s, &no()).expect("not cancelled");
+        assert_eq!(a.rough.px, mix(&p, &planes, &s).rough.px);
+    }
+
+    #[test]
+    fn a_cancelled_mix_gives_nothing() {
+        let (p, _, s) = three_layers();
+        let set = std::sync::atomic::AtomicBool::new(true);
+        assert!(mix_masks(&p, &[None, None, None], &s, &set).is_none());
+    }
+
     #[test]
     fn a_layer_with_no_amounts_is_flat_at_base() {
-        let o = mix(&prep_pair(64), &[None], &Settings::default());
+        let p = prep_pair(64);
+        let o = mix(&p, &[None], &Settings::default());
         assert_eq!((o.rough.width, o.rough.height, o.rough.px.len()), (64, 64, 64 * 64));
         assert!(o.rough.px.iter().all(|&v| v == 0.6));
         assert!((o.mean - 0.6).abs() < 1e-6 && o.p05 == 0.6 && o.p95 == 0.6);
-        assert_eq!(o.masks, vec![vec![1.0; 64 * 64]]);
+        assert_eq!(layer_mask(&p, &Mask::Whole, None), None);
     }
 
     #[test]
@@ -171,11 +238,11 @@ mod tests {
         let top = Layer { mask: Mask::Image { invert: false, metal: false }, base: 0.9, amounts: Amounts::default() };
         let s = Settings { layers: vec![top, whole(0.2, Amounts::default())], ..Settings::default() };
         let plane = left_half(64);
-        let o = mix(&prep_pair(64), &[Some(&plane), None], &s);
+        let p = prep_pair(64);
+        let o = mix(&p, &[Some(&plane), None], &s);
         assert!((0..64 * 64).all(|i| o.rough.px[i] == if i % 64 < 32 { 0.9 } else { 0.2 }));
-        assert_eq!(o.masks.len(), 2);
-        assert_eq!(o.masks[0], plane.px);
-        assert!(o.masks[1].iter().all(|&v| v == 1.0));
+        assert_eq!(layer_mask(&p, &s.layers[0].mask, Some(&plane)), Some(plane.px.clone()));
+        assert_eq!(layer_mask(&p, &s.layers[1].mask, None), None);
     }
 
     #[test]
@@ -199,10 +266,10 @@ mod tests {
         let p = prep_pair(64);
         let top = Layer { mask: Mask::Colour { rgb: [0.0, 1.0, 0.0], tolerance: 5.0, softness: 0.0 }, base: 0.9, amounts: all(1.0) };
         let bottom = whole(0.4, bright(0.5));
-        let both = mix(&p, &[None, None], &Settings { layers: vec![top, bottom.clone()], ..Settings::default() });
+        let both = mix(&p, &[None, None], &Settings { layers: vec![top.clone(), bottom.clone()], ..Settings::default() });
         assert!(both.rough.px.iter().all(|v| v.is_finite()));
         assert_eq!(both.rough, mix(&p, &[None], &one(bottom)).rough);
-        assert!(both.masks[0].iter().all(|&v| v == 0.0));
+        assert!(layer_mask(&p, &top.mask, None).unwrap().iter().all(|&v| v == 0.0));
     }
 
     #[test]
@@ -214,7 +281,7 @@ mod tests {
         for planes in [&[None, None][..], &[][..]] {
             let both = mix(&p, planes, &s);
             assert_eq!(both.rough, mix(&p, &[None], &one(bottom.clone())).rough);
-            assert_eq!(both.masks[0], vec![0.0; 64 * 64]);
+            assert_eq!(layer_mask(&p, &s.layers[0].mask, None), Some(vec![0.0; 64 * 64]));
         }
     }
 

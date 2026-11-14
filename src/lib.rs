@@ -1,8 +1,9 @@
-//! Texalith: a material completer for one texture set. So far the From normal tab and the 3D preview.
+//! Texalith: a material completer for one texture set. Four tabs (Material, RNM, Cubemap, Roughness) and a 3D preview.
 pub mod app;
 pub mod bundle;
 pub mod cube;
 pub mod from_normal;
+pub mod layers;
 pub mod export;
 pub mod marker;
 pub mod preview;

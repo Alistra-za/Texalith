@@ -49,8 +49,8 @@ const HELP_CREVICE: &str = "Sets the widest crack that goes dark; raise it if gr
 // Advanced controls have no spec sentence; these follow the same pattern.
 const HELP_SMOOTH: &str = "Softens hard steps before the map is made; raise it if parallax shows stair steps at sharp edges.";
 const HELP_INVERT: &str = "Swaps high and low; use it only if the target shader reads the map the other way up.";
-const HELP_GREEN_IN: &str = "Says which way the source's green points; leave it on Guess unless the guess is marked undetermined or bumps look like dents.";
-const SEAM_HINT: &str = "These edges may not join; choose Does not repeat if this is a crop or single photo.";
+pub(crate) const HELP_GREEN_IN: &str = "Says which way the source's green points; leave it on Guess unless the guess is marked undetermined or bumps look like dents.";
+pub(crate) const SEAM_HINT: &str = "These edges may not join; choose Does not repeat if this is a crop or single photo.";
 const AO_LINES: [&str; 2] = ["Estimated from the normal, not baked from a mesh.", "If you have a real height, load it."];
 const NOT_SAVED: &str = "Height data is still made for the Parallax map, but it will not be saved.";
 

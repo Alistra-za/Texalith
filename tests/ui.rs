@@ -25,6 +25,10 @@ use texalith::cube::open::Opened;
 use texalith::cube::tab::{CubeTab, OPEN_SOURCE};
 use texalith::cube::view::FACE_LABELS;
 use texalith::cube::{worker as cube_worker, SourceType};
+use texalith::preview_maps::Maps;
+use texalith::rough::signals::Prepared;
+use texalith::rough::tab::{LayerState as RoughLayer, RoughTab, OPEN_ALBEDO};
+use texalith::rough::{worker as rough_worker, Settings as RoughSettings};
 
 struct Rig {
     cmds: Receiver<Cmd>,
@@ -38,6 +42,9 @@ struct Rig {
     /// Stands in for the cube thread.
     cube_outputs: Sender<Arc<cube_worker::Output>>,
     _cube_jobs: Receiver<cube_worker::Job>,
+    /// Stands in for the roughness thread.
+    rough_outputs: Sender<rough_worker::Reply>,
+    _rough_jobs: Receiver<rough_worker::Job>,
 }
 
 const LONG: &str = "CommunityShaders_AIO-2026-10-03T06-46Z and a very long build name that cannot possibly fit the panel";
@@ -51,6 +58,8 @@ fn rig<'a>(size: (f32, f32)) -> (Harness<'a, App>, Rig) {
     let (rnm_out_tx, rnm_out_rx) = channel();
     let (cube_job_tx, cube_job_rx) = channel();
     let (cube_out_tx, cube_out_rx) = channel();
+    let (rough_job_tx, rough_job_rx) = channel();
+    let (rough_out_tx, rough_out_rx) = channel();
     let app = App::new(
         cmd_tx,
         reply_rx,
@@ -58,6 +67,7 @@ fn rig<'a>(size: (f32, f32)) -> (Harness<'a, App>, Rig) {
         Tab::new(job_tx, out_rx),
         RnmTab::new(rnm_job_tx, rnm_out_rx),
         CubeTab::new(cube_job_tx, cube_out_rx),
+        RoughTab::new(rough_job_tx, rough_out_rx),
     );
     let h = Harness::builder()
         .with_size(egui::vec2(size.0, size.1))
@@ -73,6 +83,8 @@ fn rig<'a>(size: (f32, f32)) -> (Harness<'a, App>, Rig) {
             _rnm_jobs: rnm_job_rx,
             cube_outputs: cube_out_tx,
             _cube_jobs: cube_job_rx,
+            rough_outputs: rough_out_tx,
+            _rough_jobs: rough_job_rx,
         },
     )
 }
@@ -106,6 +118,41 @@ fn deliver_rnm(h: &mut Harness<'_, App>, rig: &Rig, id: u64, v: f32) {
     let o = rnm_worker::Output { id, size: (4, 4), px: vec![[v, 0.5, 1.0, 1.0]; 16], preview: None };
     rig.rnm_outputs.send(Arc::new(o)).unwrap();
     h.run_steps(2);
+}
+
+/// Sends a 4x4 roughness output as the reply to the Roughness tab's job `id`; its `r` map is the byte `r`.
+fn deliver_rough(h: &mut Harness<'_, App>, rig: &Rig, id: u64, r: u8) {
+    h.state_mut().rough.jobs_sent = id;
+    let prepared = Prepared { size: (4, 4), wrap: true, signals: Default::default(), lab: vec![], has_normal: false, report: None };
+    let o = rough_worker::Output {
+        id,
+        draft: false,
+        prepared: Arc::new(prepared),
+        settings: RoughSettings::default(),
+        flat: [false; 5],
+        rough: gray(0.6),
+        mean: 0.6,
+        p05: 0.6,
+        p95: 0.6,
+        masks: vec![],
+        preview: Some(Arc::new(Maps::from([("a", vec![1]), ("n", vec![2]), ("r", vec![r])]))),
+    };
+    rig.rough_outputs.send(rough_worker::Reply::Done(Box::new(o))).unwrap();
+    h.run_steps(2);
+}
+
+/// The Roughness tab with a long-named albedo, a colour layer and a mask-image layer, saved into the albedo's
+/// own folder.
+fn rough_filled(h: &mut Harness<'_, App>) {
+    let source = |name: &str| Source { path: PathBuf::from(format!("C:/textures/a rather long folder name/{name}")), sha256: "00".into() };
+    let albedo = source("a_very_long_texture_set_name_for_a_rock_wall_d.png");
+    let t = &mut h.state_mut().rough;
+    t.folder = albedo.path.parent().map(PathBuf::from);
+    t.albedo = Some((albedo, Arc::new(engine::image::Rgba32F::new(4, 4, [0.5, 0.4, 0.3, 1.0]))));
+    t.layers = vec![RoughLayer { uid: 1000, set: RoughSettings::default().layers[0].clone(), plane: None }];
+    t.add_colour_layer();
+    t.add_image_layer();
+    t.layers[0].plane = Some(Plane { source: source("a_very_long_texture_set_name_for_a_rock_wall_metal_mask.png"), img: Arc::new(gray(0.5)) });
 }
 
 fn tab_button(h: &mut Harness<'_, App>, name: &str) {
@@ -414,7 +461,7 @@ fn the_2d_view_shows_the_chosen_map_and_repeats_it() {
 
 #[test]
 fn the_three_columns_fit_at_the_checked_widths() {
-    for (width, tab) in [1100.0, 1280.0, 1600.0].into_iter().flat_map(|w| [(w, "Material"), (w, "RNM"), (w, "Cubemap")]) {
+    for (width, tab) in [1100.0, 1280.0, 1600.0].into_iter().flat_map(|w| [(w, "Material"), (w, "RNM"), (w, "Cubemap"), (w, "Roughness")]) {
         let (mut h, rig) = rig((width, 720.0));
         h.run_steps(2);
         if tab == "RNM" {
@@ -425,6 +472,12 @@ fn the_three_columns_fit_at_the_checked_widths() {
             tab_button(&mut h, "Cubemap");
             cube_filled(&mut h);
             deliver_cube(&mut h, &rig, 1);
+        }
+        if tab == "Roughness" {
+            tab_button(&mut h, "Roughness");
+            rough_filled(&mut h);
+            h.run_steps(2);
+            deliver_rough(&mut h, &rig, 1, 10);
         }
         h.run_steps(3);
         let rect = |id: &str| {
@@ -444,7 +497,7 @@ fn the_three_columns_fit_at_the_checked_widths() {
 
 #[test]
 fn nothing_leaves_the_window_at_the_checked_widths() {
-    for (width, tab) in [1100.0, 1280.0, 1600.0].into_iter().flat_map(|w| [(w, "Material"), (w, "RNM"), (w, "Cubemap")]) {
+    for (width, tab) in [1100.0, 1280.0, 1600.0].into_iter().flat_map(|w| [(w, "Material"), (w, "RNM"), (w, "Cubemap"), (w, "Roughness")]) {
         let (mut h, rig) = rig((width, 720.0));
         rig.replies
             .send(Reply::Ready {
@@ -464,11 +517,18 @@ fn nothing_leaves_the_window_at_the_checked_widths() {
             cube_filled(&mut h);
             deliver_cube(&mut h, &rig, 1);
         }
+        if tab == "Roughness" {
+            tab_button(&mut h, "Roughness");
+            rough_filled(&mut h);
+            h.run_steps(2);
+            deliver_rough(&mut h, &rig, 1, 10);
+        }
         h.run_steps(3);
         let panel_left = width - 280.0;
-        // The Cubemap tab has no 3D view, so no 3D options either.
+        // The Cubemap tab has no 3D view, so no 3D options either; the Roughness tab binds no parallax map.
         let options = [(Role::Button, "Reset view"), (Role::Slider, "Parallax scale")];
-        for (role, label) in options.into_iter().filter(|_| tab != "Cubemap") {
+        let has = |label: &str| tab != "Cubemap" && !(tab == "Roughness" && label == "Parallax scale");
+        for (role, label) in options.into_iter().filter(|(_, label)| has(label)) {
             let r = h.get_by_role_and_label(role, label).rect();
             assert!(r.min.x >= panel_left && r.max.x <= width, "{label} at {width}: {r:?}");
         }
@@ -476,6 +536,7 @@ fn nothing_leaves_the_window_at_the_checked_widths() {
         let open_label = match tab {
             "RNM" => OPEN_BASE,
             "Cubemap" => OPEN_SOURCE,
+            "Roughness" => OPEN_ALBEDO,
             _ => texalith::tab::OPEN_LABEL,
         };
         let open = h.get_by_role_and_label(Role::Button, open_label).rect();
@@ -591,6 +652,76 @@ fn the_tab_bar_switches_columns() {
     tab_button(&mut h, "Material");
     h.get_by_role_and_label(Role::Button, texalith::tab::OPEN_LABEL);
     assert!(h.query_by_role_and_label(Role::Button, OPEN_BASE).is_none());
+    tab_button(&mut h, "Roughness");
+    h.get_by_role_and_label(Role::Button, OPEN_ALBEDO);
+    assert!(h.query_by_role_and_label(Role::Button, texalith::tab::OPEN_LABEL).is_none());
+    // The tab's button and the column's heading.
+    assert_eq!(h.query_all_by_label("Roughness").count(), 2);
+    // The four buttons are inside the column.
+    let left = egui::containers::panel::PanelState::load(&h.ctx, egui::Id::new("column")).unwrap().outer_rect;
+    for name in ["Material", "RNM", "Cubemap", "Roughness"] {
+        let b = h.get_by_role_and_label(Role::Button, name).rect();
+        assert!(b.min.x >= left.min.x && b.max.x <= left.max.x, "{name}: {b:?} in {left:?}");
+    }
+}
+
+#[test]
+fn roughness_outputs_reach_the_preview_as_a_n_r() {
+    let (mut h, rig) = rig((1280.0, 800.0));
+    h.run_steps(2);
+    tab_button(&mut h, "Roughness");
+    pushes(&rig.cmds);
+    deliver_rough(&mut h, &rig, 1, 10);
+    let (set, swap) = pushes(&rig.cmds);
+    assert_eq!(set, vec![HashSet::from(["a", "n", "r"])], "no parallax map");
+    assert!(swap.is_empty());
+    deliver_rough(&mut h, &rig, 2, 20);
+    let (set, swap) = pushes(&rig.cmds);
+    assert!(set.is_empty(), "same slots: no reload");
+    assert_eq!(swap, vec!["r"], "only the changed map");
+    // The other tabs' outputs wait while this tab is shown, and its maps go when the tab does.
+    deliver_rnm(&mut h, &rig, 1, 0.5);
+    assert_eq!(pushes(&rig.cmds), (vec![], vec![]));
+    tab_button(&mut h, "RNM");
+    assert_eq!(pushes(&rig.cmds).0, vec![HashSet::from(["n"])]);
+    tab_button(&mut h, "Roughness");
+    assert_eq!(pushes(&rig.cmds).0, vec![HashSet::from(["a", "n", "r"])]);
+}
+
+#[test]
+fn the_roughness_tab_hides_parallax_scale() {
+    let (mut h, _rig) = rig((1280.0, 800.0));
+    h.run_steps(2);
+    assert!(has_3d_options(&h));
+    tab_button(&mut h, "Roughness");
+    assert!(h.query_by_role_and_label(Role::Slider, "Parallax scale").is_none());
+    h.get_by_role_and_label(Role::Button, "Reset view");
+    h.get_by_role_and_label(Role::ComboBox, "Form");
+    tab_button(&mut h, "Material");
+    assert!(has_3d_options(&h));
+}
+
+#[test]
+fn the_roughness_centre_shows_its_2d_view() {
+    let (mut h, rig) = rig((1280.0, 800.0));
+    h.run_steps(2);
+    tab_button(&mut h, "Roughness");
+    h.get_by_role_and_label(Role::Button, "2D").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Open an albedo to see its roughness here.").is_some());
+    rough_filled(&mut h);
+    h.run_steps(2);
+    deliver_rough(&mut h, &rig, 1, 10);
+    let images = |h: &Harness<'_, App>, name: &str| h.query_all_by_label(name).filter(|n| n.accesskit_node().role() == Role::Image).count();
+    assert_eq!(images(&h, "Roughness"), 1);
+    // A pick started in the column brings the 2D view up from 3D.
+    h.get_by_role_and_label(Role::Button, "3D").click();
+    h.run_steps(2);
+    h.get_by_label(FRAME_LABEL);
+    h.get_by_role_and_label(Role::Button, "Pick colour for layer 2 from the 2D view").click_accesskit();
+    h.run_steps(3);
+    assert!(h.query_by_label(FRAME_LABEL).is_none());
+    assert_eq!(images(&h, "Albedo"), 1);
 }
 
 #[test]
@@ -765,5 +896,21 @@ fn every_tab_is_told_the_files_open_in_the_other_two() {
     tab_button(&mut h, "RNM");
     assert_eq!(h.state().rnm.elsewhere, vec![p.clone()]);
     tab_button(&mut h, "Cubemap");
-    assert_eq!(h.state().cube.elsewhere, [vec![p], rnm_files].concat());
+    assert_eq!(h.state().cube.elsewhere, [vec![p.clone()], rnm_files.clone()].concat());
+    tab_button(&mut h, "Roughness");
+    assert_eq!(h.state().rough.elsewhere, [vec![p], rnm_files].concat());
+}
+
+#[test]
+fn a_file_open_in_the_roughness_tab_is_kept_by_the_other_tabs() {
+    let (mut h, _rig) = rig((1280.0, 800.0));
+    rough_filled(&mut h);
+    let files = h.state().rough.open_files();
+    assert_eq!(files.len(), 2, "the albedo and the mask");
+    h.run_steps(1);
+    assert_eq!(h.state().tab.elsewhere, files);
+    tab_button(&mut h, "RNM");
+    assert_eq!(h.state().rnm.elsewhere, files);
+    tab_button(&mut h, "Cubemap");
+    assert_eq!(h.state().cube.elsewhere, files);
 }

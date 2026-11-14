@@ -5,6 +5,7 @@ use crate::marker::MapKind;
 use crate::preview::{Cmd, Content, Frame, Reply, View};
 use crate::preview_maps::{self, Maps};
 use crate::rnm::tab::RnmTab;
+use crate::rough::tab::RoughTab;
 use crate::settle;
 use crate::tab::{slider_row, Row, Tab, COLUMN_WIDTH};
 use std::sync::Arc;
@@ -42,6 +43,7 @@ pub enum Mode {
     FromNormal,
     Rnm,
     Cube,
+    Roughness,
 }
 
 pub struct App {
@@ -71,6 +73,7 @@ pub struct App {
     pub tab: Tab,
     pub rnm: RnmTab,
     pub cube: CubeTab,
+    pub rough: RoughTab,
     /// The labelled cross's texture, dropped when a new cube arrives.
     cube_texture: Option<egui::TextureHandle>,
     pub mode: Mode,
@@ -99,7 +102,7 @@ fn form_name(f: Builtin) -> &'static str {
 }
 
 impl App {
-    pub fn new(tx: Sender<Cmd>, rx: Receiver<Reply>, shaders_label: String, tab: Tab, rnm: RnmTab, cube: CubeTab) -> App {
+    pub fn new(tx: Sender<Cmd>, rx: Receiver<Reply>, shaders_label: String, tab: Tab, rnm: RnmTab, cube: CubeTab, rough: RoughTab) -> App {
         App {
             tx,
             rx,
@@ -123,6 +126,7 @@ impl App {
             tab,
             rnm,
             cube,
+            rough,
             cube_texture: None,
             mode: Mode::FromNormal,
             flat: false,
@@ -150,6 +154,8 @@ impl App {
             Mode::FromNormal => self.tab.outputs.as_ref().map(|o| or_pack(&o.preview, &|| preview_maps::maps_for(o))),
             Mode::Rnm => self.rnm.outputs.as_ref().map(|o| or_pack(&o.preview, &|| preview_maps::normal_only(o.size, &o.px))),
             Mode::Cube => self.cube.outputs.as_ref().map(|o| or_pack(&o.preview, &|| preview_maps::cube_only(&o.cube))),
+            // Its thread packs every output; one made without it has nothing to show lit.
+            Mode::Roughness => self.rough.outputs.as_ref().and_then(|o| o.preview.clone()),
         }
     }
 
@@ -237,7 +243,7 @@ impl App {
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         self.drain(ui.ctx());
         // Every tab drains every frame; only the active tab's new outputs reach the preview.
-        let (from_normal, rnm, cube) = (self.tab.drain(), self.rnm.drain(), self.cube.drain());
+        let (from_normal, rnm, cube, rough) = (self.tab.drain(), self.rnm.drain(), self.cube.drain(), self.rough.drain());
         if cube {
             self.cube_texture = None;
         }
@@ -246,9 +252,16 @@ impl App {
             Mode::FromNormal => self.tab.outputs.is_some(),
             Mode::Rnm => self.rnm.outputs.is_some(),
             Mode::Cube => self.cube.outputs.is_some(),
+            Mode::Roughness => self.rough.outputs.is_some(),
         };
         let cleared = !has_outputs && self.slots.as_ref().is_some_and(|m| !m.is_empty());
-        if cleared || (from_normal && self.mode == Mode::FromNormal) || (rnm && self.mode == Mode::Rnm) || (cube && self.mode == Mode::Cube) {
+        let new = match self.mode {
+            Mode::FromNormal => from_normal,
+            Mode::Rnm => rnm,
+            Mode::Cube => cube,
+            Mode::Roughness => rough,
+        };
+        if cleared || new {
             self.textures.clear();
             self.push_maps();
         }
@@ -260,25 +273,35 @@ impl App {
             .default_size(COLUMN_WIDTH)
             .size_range(COLUMN_MIN..=max)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                // Wrapped: four buttons are wider than the column at its narrowest.
+                ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(&mut self.mode, Mode::FromNormal, "Material");
                     ui.selectable_value(&mut self.mode, Mode::Rnm, "RNM");
                     ui.selectable_value(&mut self.mode, Mode::Cube, "Cubemap");
+                    ui.selectable_value(&mut self.mode, Mode::Roughness, "Roughness");
                 });
                 // A file open in one tab is kept by every tab's Save.
-                let (m, r, c) = (self.tab.open_files(), self.rnm.open_files(), self.cube.open_files());
+                let (m, r, c, g) = (self.tab.open_files(), self.rnm.open_files(), self.cube.open_files(), self.rough.open_files());
                 match before {
                     Mode::FromNormal => {
-                        self.tab.elsewhere = [r, c].concat();
+                        self.tab.elsewhere = [r, c, g].concat();
                         self.tab.draw_column(ui)
                     }
                     Mode::Rnm => {
-                        self.rnm.elsewhere = [m, c].concat();
+                        self.rnm.elsewhere = [m, c, g].concat();
                         self.rnm.draw_column(ui)
                     }
                     Mode::Cube => {
-                        self.cube.elsewhere = [m, r].concat();
+                        self.cube.elsewhere = [m, r, g].concat();
                         self.cube.draw_column(ui)
+                    }
+                    Mode::Roughness => {
+                        self.rough.elsewhere = [m, r, c].concat();
+                        self.rough.draw_column(ui);
+                        // A pick, or Show mask: both happen in the 2D view.
+                        if self.rough.take_flat() {
+                            self.flat = true;
+                        }
                     }
                 }
             });
@@ -325,6 +348,17 @@ impl App {
         if let (true, Some(o)) = (cube, self.cube.outputs.clone()) {
             return crate::cube::view::draw(ui, &o.cube, &mut self.cube_texture);
         }
+        if self.mode == Mode::Roughness {
+            // Its own view: it shows the albedo and the masks too, and a click on it picks a colour. With an albedo
+            // and no map yet it still draws, so a pick started in the first seconds has its albedo.
+            if self.rough.albedo.is_some() {
+                self.rough.draw_centre(ui);
+            } else {
+                ui.add_space(16.0);
+                ui.vertical_centered(|ui| ui.label("Open an albedo to see its roughness here."));
+            }
+            return;
+        }
         let empty = match (self.mode, self.tab.outputs.clone(), self.rnm.outputs.clone()) {
             (Mode::FromNormal, Some(o), _) => {
                 let image = |k| view2d::image(&o, k);
@@ -338,7 +372,7 @@ impl App {
             }
             (Mode::FromNormal, None, _) => Some("Open a normal or height map to see its maps here."),
             (Mode::Rnm, _, None) => Some("Open a base normal to see the blend here."),
-            (Mode::Cube, _, _) => unreachable!("the Cubemap centre returned above"), // the cross, or its empty line
+            (Mode::Cube | Mode::Roughness, _, _) => unreachable!("these centres returned above"), // their own views, or an empty line
         };
         if let Some(text) = empty {
             ui.add_space(16.0);
@@ -365,8 +399,8 @@ impl App {
                 self.send(Cmd::SetForm(self.form));
             }
             ui.add_space(4.0);
-            // The cube's ball has no parallax map.
-            if self.mode != Mode::Cube {
+            // The cube's ball has no parallax map, and the Roughness tab binds none.
+            if !matches!(self.mode, Mode::Cube | Mode::Roughness) {
                 let slider = ui.add(egui::Slider::new(&mut self.displacement, 0.0..=3.0).text("Parallax scale"));
                 if slider.changed() {
                     self.send(Cmd::SetDisplacement(self.displacement));

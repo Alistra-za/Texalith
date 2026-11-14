@@ -5,6 +5,7 @@ use super::worker::{Job, Output};
 use super::{Input, Kind, Layer};
 use crate::export::{file_name, free_name, Planned};
 use crate::from_normal::files::{source, Source};
+use crate::layers::{self, guarded, named_checkbox, HeaderPress, Reorder, SlotPress};
 use crate::marker::MapKind;
 use crate::save::{self, Review, Saving};
 use crate::settle::{self, Settle};
@@ -29,13 +30,7 @@ const HELP_FLIP: &str = "Flips this layer's green channel; turn it on if its bum
 const HELP_SHADOWS: &str = "Uses the AO map so the bent normal shows most where the surface is shadowed; without it the bend is even everywhere.";
 const HELP_FOCUS: &str = "Raise it to keep the bend in the darkest crevices, and lower it to spread it into lighter areas.";
 
-const HANDLE: &str = "☰";
-const UP: &str = "⏶";
-const DOWN: &str = "⏷";
-const REMOVE: &str = "🗙";
-/// Every symbol the column draws as text. The bundled fonts lack many symbols, and a missing one draws as an empty
-/// box, so a test checks the font has each of these.
-pub const GLYPHS: [&str; 4] = [HANDLE, UP, DOWN, REMOVE];
+pub use crate::layers::GLYPHS;
 
 /// What the "Add layer" menu says about a kind.
 fn about(kind: Kind) -> &'static str {
@@ -112,8 +107,7 @@ pub struct RnmTab {
     next_uid: u64,
     /// The `_ao` file beside the base, for a Bent layer added later.
     sibling_ao: Option<PathBuf>,
-    /// While a layer is dragged over the list: the insert place under the pointer.
-    drop_at: Option<usize>,
+    reorder: Reorder,
 }
 
 /// `path` hashed and decoded for `part` of a layer, or for the base (`None`); the `Err` names the file. Runs on a
@@ -134,32 +128,9 @@ fn load(path: &Path, part: Option<Part>) -> Result<Read, String> {
     })
 }
 
-/// `f`, with a panic turned into an `Err` that names the file, so a reader bug is reported instead of dropped.
-pub(crate) fn guarded<T>(path: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
-        .unwrap_or_else(|_| Err(format!("Could not read {}: the image reader stopped on it.", file_name(path))))
-}
-
 fn pick() -> Option<PathBuf> {
     rfd::FileDialog::new().add_filter("Images", &EXTENSIONS).pick_file()
 }
-
-/// The insert place, 0 to `centres.len()`, for a pointer at height `y`: the number of blocks whose centre is above it.
-pub fn drop_slot(centres: &[f32], y: f32) -> usize {
-    centres.iter().filter(|&&c| c < y).count()
-}
-
-/// Where the layer at `from` ends up when it is dropped at insert place `slot`.
-pub fn drop_index(from: usize, slot: usize) -> usize {
-    if slot > from {
-        slot - 1
-    } else {
-        slot
-    }
-}
-
-/// What a dragged layer header carries: the layer's uid.
-struct DragLayer(u64);
 
 /// What a click in the column asks for, applied after drawing.
 enum Act {
@@ -171,43 +142,13 @@ enum Act {
     Add(Kind),
 }
 
-/// A button that shows `text` and is named `what`.
-fn named_button(ui: &mut egui::Ui, text: &str, what: &str, on: bool) -> bool {
-    let b = ui.add_enabled(on, egui::Button::new(text)).on_hover_text(what);
-    b.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, what));
-    b.clicked()
-}
-
-/// A checkbox that shows `text` and is named `what`.
-fn named_checkbox(ui: &mut egui::Ui, v: &mut bool, text: &str, what: &str) {
-    let c = ui.checkbox(v, text);
-    let on = *v;
-    c.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, what));
-}
-
-/// The file name (full path on hover) or `empty`, then "Choose…" named `choose` and, when `clear` names one, a clear button.
+/// A file row of `slot`: what it asks for goes to `acts`.
 fn slot_row(ui: &mut egui::Ui, file: Option<&Source>, empty: &str, choose: &str, clear: Option<&str>, slot: Slot, acts: &mut Vec<Act>) {
-    egui::Sides::new().shrink_left().truncate().show(
-        ui,
-        |ui| match file {
-            Some(s) => {
-                ui.add(egui::Label::new(file_name(&s.path)).truncate()).on_hover_text(s.path.display().to_string());
-            }
-            None => {
-                ui.weak(empty);
-            }
-        },
-        |ui| {
-            if let Some(clear) = clear {
-                if named_button(ui, REMOVE, clear, file.is_some()) {
-                    acts.push(Act::Clear(slot));
-                }
-            }
-            if named_button(ui, "Choose…", choose, true) {
-                acts.push(Act::Choose(slot));
-            }
-        },
-    );
+    match layers::slot_row(ui, file, empty, choose, clear) {
+        Some(SlotPress::Choose) => acts.push(Act::Choose(slot)),
+        Some(SlotPress::Clear) => acts.push(Act::Clear(slot)),
+        None => {}
+    }
 }
 
 impl RnmTab {
@@ -230,7 +171,7 @@ impl RnmTab {
             base_job: 0,
             next_uid: 0,
             sibling_ao: None,
-            drop_at: None,
+            reorder: Reorder::default(),
         }
     }
 
@@ -468,7 +409,10 @@ impl RnmTab {
                         }
                     }
                 });
-                self.drag_rows(ui, &blocks, add.response.rect, &mut acts);
+                let uids: Vec<u64> = self.layers.iter().map(|l| l.uid).collect();
+                if let Some((from, to)) = self.reorder.rows(ui, &uids, &blocks, add.response.rect.bottom()) {
+                    acts.push(Act::Move(from, to));
+                }
                 ui.add_space(8.0);
                 line(ui, ALPHA);
             }
@@ -544,33 +488,6 @@ impl RnmTab {
         }
     }
 
-    /// While a layer is dragged: keeps the insert place under the pointer, paints a line there, and on release asks
-    /// for the move. `blocks` are this frame's layer blocks and `add` is the "Add layer" button.
-    fn drag_rows(&mut self, ui: &egui::Ui, blocks: &[egui::Rect], add: egui::Rect, acts: &mut Vec<Act>) {
-        let dragged = egui::DragAndDrop::payload::<DragLayer>(ui.ctx()).map(|d| d.0);
-        let (Some(uid), Some(first), Some(last)) = (dragged, blocks.first(), blocks.last()) else {
-            self.drop_at = None;
-            return;
-        };
-        // Only the visible part of the list takes a drop, so a release over the Save area below a long list is none.
-        let area = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), first.top()..=add.bottom()).intersect(ui.clip_rect());
-        // With no pointer position (it left the window on this frame) the place from the frame before stands.
-        if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
-            let centres: Vec<f32> = blocks.iter().map(|b| b.center().y).collect();
-            self.drop_at = area.contains(p).then(|| drop_slot(&centres, p.y));
-        }
-        if ui.input(|i| i.pointer.any_released()) {
-            // egui drops the payload at the end of this frame.
-            let from = self.layers.iter().position(|l| l.uid == uid);
-            if let (Some(slot), Some(from)) = (self.drop_at.take(), from) {
-                acts.push(Act::Move(from, drop_index(from, slot)));
-            }
-        } else if let Some(slot) = self.drop_at {
-            let y = blocks.get(slot).map_or(last.bottom(), |b| b.top());
-            ui.painter().hline(area.x_range(), y, egui::Stroke::new(2.0, ui.visuals().selection.bg_fill));
-        }
-    }
-
     /// One layer's block: its header, its file, and every setting it has. Returns the block's rectangle.
     fn layer_rows(&mut self, ui: &mut egui::Ui, i: usize, acts: &mut Vec<Act>) -> egui::Rect {
         let count = self.layers.len();
@@ -581,29 +498,12 @@ impl RnmTab {
         ui.push_id(uid, |ui| {
             ui.add_space(6.0);
             ui.separator();
-            egui::Sides::new().shrink_left().truncate().show(
-                ui,
-                |ui| {
-                    // Not selectable, so a press on the title starts the drag and not a text selection.
-                    let drag = ui.dnd_drag_source(egui::Id::new(("rnm-drag-layer", uid)), DragLayer(uid), |ui| {
-                        ui.add(egui::Label::new(HANDLE).selectable(false));
-                        ui.add(egui::Label::new(egui::RichText::new(format!("Layer {n}: {}", kind.name())).strong()).selectable(false));
-                    });
-                    let what = format!("Drag layer {n}");
-                    drag.response.on_hover_text("Drag to reorder").widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &what));
-                },
-                |ui| {
-                    if named_button(ui, REMOVE, &format!("Remove layer {n}"), true) {
-                        acts.push(Act::Remove(uid));
-                    }
-                    if named_button(ui, DOWN, &format!("Move layer {n} down"), i + 1 < count) {
-                        acts.push(Act::Move(i, i + 1));
-                    }
-                    if named_button(ui, UP, &format!("Move layer {n} up"), i > 0) {
-                        acts.push(Act::Move(i, i.saturating_sub(1)));
-                    }
-                },
-            );
+            match layers::header(ui, "rnm-drag-layer", uid, n, kind.name(), true, i > 0, i + 1 < count) {
+                Some(HeaderPress::Remove) => acts.push(Act::Remove(uid)),
+                Some(HeaderPress::Down) => acts.push(Act::Move(i, i + 1)),
+                Some(HeaderPress::Up) => acts.push(Act::Move(i, i.saturating_sub(1))),
+                None => {}
+            }
             slot_row(ui, l.file.as_ref().map(|f| &f.source), "None", &format!("Choose file for layer {n}"), None, slot(Part::File), acts);
             if l.file.is_none() {
                 return;
@@ -708,30 +608,5 @@ impl RnmTab {
             let bytes = rnm_png(out.size.0, out.size.1, &out.px, &base, &recorded);
             vec![(MapKind::Rnm, Planned { path, bytes })]
         }));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_panicking_reader_is_reported_by_file_name() {
-        let r: Result<(), String> = guarded(Path::new("C:/t/rock_n.png"), || panic!("decoder bug"));
-        assert_eq!(r, Err("Could not read rock_n.png: the image reader stopped on it.".into()));
-        assert_eq!(guarded(Path::new("C:/t/rock_n.png"), || Ok::<_, String>(7)), Ok(7));
-    }
-
-    #[test]
-    fn the_drop_slot_counts_the_blocks_above_the_pointer() {
-        let c = [100.0, 200.0, 300.0];
-        assert_eq!([50.0, 150.0, 250.0, 999.0].map(|y| drop_slot(&c, y)), [0, 1, 2, 3]);
-        assert_eq!(drop_slot(&[], 5.0), 0);
-    }
-
-    #[test]
-    fn a_drop_beside_itself_keeps_the_place() {
-        assert_eq!((drop_index(1, 1), drop_index(1, 2)), (1, 1));
-        assert_eq!((drop_index(0, 3), drop_index(2, 0)), (2, 0));
     }
 }

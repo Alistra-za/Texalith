@@ -165,3 +165,36 @@ fn queued_views_collapse_to_the_newest() {
     assert!(frames <= 50);
     assert_eq!(newest.image.size, [320, 240]);
 }
+
+/// The Roughness tab's maps, packed as its thread packs them, through the real renderer: the albedo colours the ball,
+/// and the roughness and the metal tick change how it is lit. A set with no normal draws too.
+#[test]
+fn the_roughness_tabs_maps_draw_and_change_the_picture() {
+    use texalith::from_normal::maps::Gray;
+    use texalith::preview_maps::{albedo_dds, normal_dds, rough_dds};
+    let (tx, rx) = start("rough-maps");
+    let mut recovered = 0;
+    let size = (16, 16);
+    let flat = |c: [f32; 4]| vec![c; 256];
+    let rough = |v: f32, metal: Option<f32>| rough_dds(&Gray { width: 16, height: 16, px: vec![v; 256] }, metal.map(|m| vec![m; 256]).as_deref());
+    let red = albedo_dds(size, &flat([0.8, 0.2, 0.2, 1.0]));
+    let maps = std::collections::HashMap::from([("a", red.clone()), ("n", normal_dds(size, &flat([0.5, 0.5, 1.0, 1.0]), false)), ("r", rough(0.9, None))]);
+    tx.send(Cmd::SetContent(Content { form: Builtin::Sphere, displacement: 1.0, maps, white: false })).unwrap();
+    tx.send(Cmd::Render(VIEW)).unwrap();
+    let centre = |f: &Frame| f.image.pixels[120 * 320 + 160];
+    let matte = next_frame(&rx, &mut recovered);
+    println!("matte red: {:?}", centre(&matte));
+    assert!(centre(&matte).r() > centre(&matte).b(), "a red albedo: {:?}", centre(&matte));
+    tx.send(Cmd::SwapMap("r", rough(0.1, None))).unwrap();
+    let shiny = next_frame(&rx, &mut recovered);
+    assert_ne!(matte.image.pixels, shiny.image.pixels, "the roughness must show");
+    tx.send(Cmd::SwapMap("r", rough(0.1, Some(1.0)))).unwrap();
+    let metal = next_frame(&rx, &mut recovered);
+    assert_ne!(shiny.image.pixels, metal.image.pixels, "the metal tick must show");
+    // An albedo with no normal beside it: two maps, and the ball keeps its colour.
+    let maps = std::collections::HashMap::from([("a", albedo_dds(size, &flat([0.2, 0.2, 0.8, 1.0]))), ("r", rough(0.9, None))]);
+    tx.send(Cmd::SetContent(Content { form: Builtin::Sphere, displacement: 1.0, maps, white: false })).unwrap();
+    let blue = next_frame(&rx, &mut recovered);
+    println!("matte blue, no normal: {:?}", centre(&blue));
+    assert!(centre(&blue).b() > centre(&blue).r(), "a blue albedo: {:?}", centre(&blue));
+}

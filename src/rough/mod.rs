@@ -5,6 +5,9 @@ pub mod files;
 pub mod mask;
 pub mod mix;
 pub mod signals;
+pub mod tab;
+pub mod view;
+pub mod worker;
 #[cfg(test)]
 pub(crate) mod testkit;
 

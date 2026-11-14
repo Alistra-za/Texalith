@@ -1,4 +1,6 @@
 //! Test inputs for the roughness modules.
+use super::{Amounts, Layer, Mask, Settings};
+use crate::from_normal::maps::Gray;
 use engine::image::Rgba32F;
 use std::f64::consts::TAU;
 use std::sync::atomic::AtomicBool;
@@ -32,6 +34,18 @@ pub fn pair(w: u32, h: u32) -> (Rgba32F, Rgba32F) {
 
 pub fn flat(w: u32, h: u32, rgb: [f32; 3]) -> Rgba32F {
     Rgba32F::new(w, h, [rgb[0], rgb[1], rgb[2], 1.0])
+}
+
+/// A Colour layer over an Image layer over the Whole one, with Soften and both limits, on `pair(256, 256)`:
+/// the two source images, the Image layer's plane (1 on the left half) and the recipe.
+pub fn three_layers() -> (Rgba32F, Rgba32F, Gray, Settings) {
+    let (a, n) = pair(256, 256);
+    let plane = Gray { width: 256, height: 256, px: (0..256 * 256).map(|i| if i % 256 < 128 { 1.0 } else { 0.0 }).collect() };
+    let amounts = |v: f32| Amounts { brightness: v, fine_detail: v, height: v, edges: v, crevices: v };
+    let colour = Layer { mask: Mask::Colour { rgb: [0.5, 0.5, 0.5], tolerance: 20.0, softness: 15.0 }, base: 0.3, amounts: amounts(0.4) };
+    let image = Layer { mask: Mask::Image { invert: true, metal: false }, base: 0.8, amounts: Amounts { brightness: -0.6, ..Amounts::default() } };
+    let bottom = Layer { mask: Mask::Whole, base: 0.5, amounts: amounts(-0.3) };
+    (a, n, plane, Settings { layers: vec![colour, image, bottom], soften: 1.0, lowest: 0.1, highest: 0.9 })
 }
 
 /// Pearson's r.

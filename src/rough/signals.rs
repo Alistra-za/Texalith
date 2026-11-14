@@ -192,6 +192,21 @@ mod tests {
     }
 
     #[test]
+    fn a_bump_is_high_and_its_top_is_an_edge() {
+        use crate::from_normal::master::tests::bump_normal;
+        use crate::from_normal::master::Green;
+        // One raised bump in the middle of a 256 tile, DirectX green.
+        let p = prepare(&flat(256, 256, [0.5, 0.5, 0.5]), Some(&bump_normal(256)), (256, 256), Edges::Repeats, Some(Green::Directx), &no()).unwrap();
+        let (top, corner) = (128 * 256 + 128, 0);
+        // Height is the height without its broad shapes, so the flat ground far from the bump reads as neither high
+        // nor low, and the lowest values sit on the bump's flank.
+        let low = p.signals[2].iter().copied().fold(f32::INFINITY, f32::min);
+        assert!(p.signals[2][top] > 0.5 && p.signals[2][corner].abs() < 0.1 && low < -0.5, "height {} {} {low}", p.signals[2][top], p.signals[2][corner]);
+        assert!(p.signals[3][top] > 0.0, "edges {}", p.signals[3][top]);
+        assert_eq!(p.signals[4][top], p.signals[4].iter().copied().fold(f32::INFINITY, f32::min), "the top is no crevice");
+    }
+
+    #[test]
     fn a_cancelled_prepare_stops() {
         let (a, n) = pair(64, 64);
         let cancel = AtomicBool::new(true);

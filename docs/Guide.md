@@ -1,6 +1,6 @@
 # Texalith guide
 
-For texture authors using Texalith's three tabs. It covers what to open, what each setting changes, and what **Save** writes. In the app, the **(?)** beside a setting gives the same advice.
+For texture authors using Texalith's four tabs. It covers what to open, what each setting changes, and what **Save** writes. In the app, the **(?)** beside a setting gives the same advice.
 
 ## Make maps from a normal or height map (Material tab)
 
@@ -76,11 +76,44 @@ The base's alpha is kept as it is. The output takes the base's name; saved into 
 
 A source larger than 8192 px on a side is halved until it fits. A panorama, angular map or photo far larger than the cube is averaged down to it first, so a small sun keeps its light at every **Side size**.
 
+## Make a roughness map (Roughness tab)
+
+1. Click **Open albedo…**, or drop the colour map on the window. A `<base>_n` file beside it is opened as the normal; **Choose…** under **Normal** picks another.
+2. Switch the centre view to **3D** and set **Base**. This is the step that matters: a map at the wrong level looks wrong whatever its detail, and no setting can guess the level for you. The light does not move, so orbit the form to slide the highlight over the surface.
+3. Add detail with the five amounts. Each one runs from -1 to 1 and starts at 0. Right makes that feature rougher, left makes it smoother.
+4. For a texture with more than one material, click **Add layer** and give each material its own **Base**.
+5. Pick a folder under **Save to** and click **Save**. The file is `<base>_roughness.png`.
+
+`<base>` is the albedo's name without its `_d`, `_diffuse`, `_albedo`, `_basecolor` or `_color` suffix. The map is the albedo's size, halved until its longest side is 4096 or less. A file larger than 8192 px on a side is not opened; resize it first.
+
+| Amount | What it reads | Right makes rougher |
+|---|---|---|
+| **Brightness** | The albedo's light and dark | Bright parts |
+| **Fine detail** | The albedo's grain, without its broad areas | Bright specks |
+| **Height** | The height solved from the normal | Raised parts |
+| **Edges** | The normal's edges and creases | Raised edges |
+| **Crevices** | Narrow dips in the height | Crevices |
+
+**Height**, **Edges** and **Crevices** need a normal map. An amount is switched off when this texture gives it nothing to read, and a line under the amounts says which.
+
+**Dark and recessed is rougher** sets a mild start: Brightness -0.15, Edges -0.07, Crevices 0.07. It was fitted on half of 2,270 game texture sets and beat a flat map on two in three of the other half. No single direction fits every material, so treat it as a first try and turn the amounts by eye.
+
+A layer covers the layers below it where its mask is white. The bottom layer covers the whole texture and stays.
+
+- **By colour**: the centre view switches to the albedo; click the material there. **Pick from the 2D view** picks again. **Tolerance** widens the mask to nearby colours; raise it if the mask has holes, lower it if it spills onto another material. **Softness** fades its edge.
+- **By mask image…**: a grey image, white where the layer applies. **Invert** swaps it. **Metal in the preview** lights the white parts as metal in the 3D view; no metal map is saved.
+- **Show mask** shows a layer's mask in the 2D view.
+
+**Soften (texels at 1K)** blurs the finished map. **Lowest** and **Highest** clamp it. Community Shaders reads anything under 0.04 as 0.04.
+
+While you hold a slider on a map larger than 1024, a smaller draft is shown and **Save** is off. The full map follows when you let go.
+
 ## Check the result (the centre view and the Preview panel)
 
 - **3D** and **2D**, above the centre view, switch it between the lit form and the flat map.
 - **Form** picks **Sphere**, **Plane**, **Cube** or **Material ball**. Drag to orbit, scroll to zoom, double-click to reset, or click **Reset view**.
 - **Parallax scale** changes how deep the parallax map looks in the preview only. It is not saved.
+- The **Roughness** tab binds the albedo, the normal and the roughness; **Parallax scale** is not shown there.
 - **Update delay** is how long a slider in the left column must rest, while you hold it, before the maps are made again. It starts at 0.2 s and goes up to 1 s. Letting go of the slider makes the maps at once. Raise it if sliders stick on large maps; at 0 the maps are made on every move.
 - **Community Shaders** names the shader build the preview draws with. Texalith ships that build and its settings, and never reads your own Community Shaders install: I want a map to look the same on every machine.
 - **GPU** names the graphics adapter. If the graphics device is lost, Texalith restarts itself; maps that were not saved are gone.

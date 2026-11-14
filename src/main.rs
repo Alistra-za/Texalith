@@ -58,10 +58,13 @@ fn main() -> eframe::Result {
             let repaint = ctx.clone();
             let (jobs, replies) = worker::spawn(move || ctx.request_repaint());
             let repaint_cube = repaint.clone();
+            let repaint_rough = repaint.clone();
             let (rnm_jobs, rnm_outputs) = texalith::rnm::worker::spawn(move || repaint.request_repaint());
             let (cube_jobs, cube_outputs) = texalith::cube::worker::spawn(move || repaint_cube.request_repaint());
             let cube = texalith::cube::tab::CubeTab::new(cube_jobs, cube_outputs);
-            let mut app = App::new(tx, rx, label, Tab::new(jobs, replies), RnmTab::new(rnm_jobs, rnm_outputs), cube);
+            let (rough_jobs, rough_outputs) = texalith::rough::worker::spawn(move || repaint_rough.request_repaint());
+            let rough = texalith::rough::tab::RoughTab::new(rough_jobs, rough_outputs);
+            let mut app = App::new(tx, rx, label, Tab::new(jobs, replies), RnmTab::new(rnm_jobs, rnm_outputs), cube, rough);
             app.restarted = restart::is_restart();
             Ok(Box::new(Shell(app)))
         }),
