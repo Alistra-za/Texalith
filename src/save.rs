@@ -12,33 +12,76 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 /// One file per ticked output, in the order Height data, Parallax, Normal, AO, Curvature, Cavity, named from the
-/// opened file into `folder`. Height data is always encoded, so a Parallax map carries its master's pixel hash.
+/// opened file into `folder`. When `Height data` is not encoded but `Parallax` is, the master hash is computed
+/// directly from the 16-bit samples without PNG encoding.
 pub fn plan(o: &Opened, s: &Settings, out: &Outputs, folder: &Path) -> Vec<(MapKind, Planned)> {
+    plan_only(o, s, out, folder, None)
+}
+
+/// Like [`plan`], optionally encoding only `only`.
+pub fn plan_only(
+    o: &Opened,
+    s: &Settings,
+    out: &Outputs,
+    folder: &Path,
+    only: Option<MapKind>,
+) -> Vec<(MapKind, Planned)> {
     let base = base_name(&o.path);
     let json = |k| s.json(k, &out.report, out.size.0);
     let at = |k| folder.join(out_name(&base, k));
     let (w, h) = out.size;
     let src = &o.source;
-    let height = gray_png(&out.height.0, MapKind::HeightData, src, json(MapKind::HeightData), Some(out.height.1), None);
     let t = s.ticks;
+    let want = |k: MapKind, ticked: bool| ticked && only.is_none_or(|o| o == k);
     let mut v = vec![];
     let mut add = |k: MapKind, bytes: Vec<u8>| v.push((k, Planned { path: at(k), bytes }));
-    let master = marker::read(&height).map(|m| m.pixels_sha256);
-    if t.height {
+    let mut master = None;
+    if want(MapKind::HeightData, t.height) {
+        let height = gray_png(
+            &out.height.0,
+            MapKind::HeightData,
+            src,
+            json(MapKind::HeightData),
+            Some(out.height.1),
+            None,
+        );
+        master = marker::read(&height).map(|m| m.pixels_sha256);
         add(MapKind::HeightData, height);
     }
-    if let (true, Some((g, _))) = (t.parallax, &out.parallax) {
-        add(MapKind::Parallax, gray_png(g, MapKind::Parallax, src, json(MapKind::Parallax), None, master));
-    }
-    if t.normal && o.kind != Kind::Normal {
-        if let Some(n) = &out.normal {
-            add(MapKind::Normal, normal_png(w, h, n, src, json(MapKind::Normal)));
+    if want(MapKind::Parallax, t.parallax) {
+        if let Some((g, _)) = &out.parallax {
+            let master = master.or_else(|| Some(marker::gray16_sha256(&out.height.0.px)));
+            add(
+                MapKind::Parallax,
+                gray_png(
+                    g,
+                    MapKind::Parallax,
+                    src,
+                    json(MapKind::Parallax),
+                    None,
+                    master,
+                ),
+            );
         }
     }
-    let rest = [(MapKind::Ao, t.ao, &out.ao), (MapKind::Curvature, t.curvature, &out.curvature), (MapKind::Cavity, t.cavity, &out.cavity)];
+    if want(MapKind::Normal, t.normal) && o.kind != Kind::Normal {
+        if let Some(n) = &out.normal {
+            add(
+                MapKind::Normal,
+                normal_png(w, h, n, src, json(MapKind::Normal)),
+            );
+        }
+    }
+    let rest = [
+        (MapKind::Ao, t.ao, &out.ao),
+        (MapKind::Curvature, t.curvature, &out.curvature),
+        (MapKind::Cavity, t.cavity, &out.cavity),
+    ];
     for (k, on, g) in rest {
-        if let (true, Some(g)) = (on, g) {
-            add(k, gray_png(g, k, src, json(k), None, None));
+        if want(k, on) {
+            if let Some(g) = g {
+                add(k, gray_png(g, k, src, json(k), None, None));
+            }
         }
     }
     v
@@ -94,10 +137,21 @@ fn rows(plan: Vec<(MapKind, Planned)>, verdicts: Vec<Verdict>, sources: Vec<Path
                 Verdict::Source => Some("This file is open in Texalith, so it is kept".into()),
                 _ => None,
             };
-            Row { kind, planned, verdict, reason, overwrite: false }
+            Row {
+                kind,
+                planned,
+                verdict,
+                reason,
+                overwrite: false,
+            }
         })
         .collect();
-    Review { rows, backup: true, sources, say: None }
+    Review {
+        rows,
+        backup: true,
+        sources,
+        say: None,
+    }
 }
 
 // egui-ui-rules 5.1 and 7 prefer a non-modal panel; the spec (research report line 203) names egui::Modal.
@@ -110,7 +164,13 @@ pub fn dialog(ctx: &egui::Context, r: &mut Review) -> Option<bool> {
         ui.heading("Some files will be kept");
         for row in r.rows.iter_mut() {
             let Some(reason) = &row.reason else { continue };
-            let name = row.planned.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let name = row
+                .planned
+                .path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             ui.add_space(8.0);
             ui.label(egui::RichText::new(&name).strong());
             crate::tab::line(ui, reason);
@@ -120,7 +180,12 @@ pub fn dialog(ctx: &egui::Context, r: &mut Review) -> Option<bool> {
                         let b = ui.selectable_value(&mut row.overwrite, value, text);
                         let selected = row.overwrite == value;
                         b.widget_info(|| {
-                            egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, format!("{text} {name}"))
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::Button,
+                                true,
+                                selected,
+                                format!("{text} {name}"),
+                            )
                         });
                     }
                 });
@@ -156,14 +221,28 @@ impl Review {
     pub fn kept(&self) -> usize {
         self.rows
             .iter()
-            .filter(|r| matches!(r.verdict, Verdict::Source | Verdict::Unreadable(_)) || (r.verdict == Verdict::Foreign && !r.overwrite))
+            .filter(|r| {
+                matches!(r.verdict, Verdict::Source | Verdict::Unreadable(_))
+                    || (r.verdict == Verdict::Foreign && !r.overwrite)
+            })
             .count()
     }
 
     /// Writes all or nothing; foreign files only where their row says Overwrite.
     pub fn write(&self) -> Result<Vec<PathBuf>, String> {
+        self.write_report().map(|r| r.written)
+    }
+
+    /// Writes all or nothing and reports live written/unchanged/kept counts from the disk check.
+    pub fn write_report(&self) -> Result<export::WriteReport, String> {
         let flags: Vec<bool> = self.rows.iter().map(|r| r.overwrite).collect();
-        export::write(self.rows.iter().map(|r| &r.planned), &self.sources, &flags, self.backup)
+        export::write_report(
+            self.rows.iter().map(|r| &r.planned),
+            &self.sources,
+            &flags,
+            self.backup,
+            false,
+        )
     }
 }
 
@@ -173,7 +252,10 @@ pub type Say = Box<dyn Fn(usize, usize) -> String + Send>;
 /// The status line of a tab that saves one file, `file`, into `folder`.
 pub fn says_one(folder: PathBuf, file: String) -> Say {
     Box::new(move |written, kept| match (written, kept) {
-        (0, 0) => format!("Nothing to save: {file} in {} already matches", folder.display()),
+        (0, 0) => format!(
+            "Nothing to save: {file} in {} already matches",
+            folder.display()
+        ),
         (0, _) => format!("Nothing saved: {file} was kept in {}", folder.display()),
         _ => format!("Saved {file} to {}", folder.display()),
     })
@@ -240,26 +322,63 @@ pub fn start(
 /// the file open may have changed since. `open` are the files open now, so one opened since the press is kept too.
 pub fn start_write(ctx: &egui::Context, mut r: Review, open: Vec<PathBuf>) -> Saving {
     r.sources.extend(open);
-    let say = r.say.take().unwrap_or_else(|| Box::new(|written, kept| format!("{written} written, {kept} kept")));
-    run(ctx, say, move || Saved::Done(r.write(), r.kept()))
+    let say = r
+        .say
+        .take()
+        .unwrap_or_else(|| Box::new(|written, kept| format!("{written} written, {kept} kept")));
+    run(ctx, say, move || match r.write_report() {
+        Ok(report) => Saved::Done(Ok(report.written), report.kept.len()),
+        Err(e) => Saved::Done(Err(e), 0),
+    })
 }
 
 /// Takes a finished step out of `saving`: a question goes to `review`, a result to `status`.
-pub fn poll(saving: &mut Option<Saving>, review: &mut Option<Review>, status: &mut Option<Result<String, String>>) {
+pub fn poll(
+    saving: &mut Option<Saving>,
+    review: &mut Option<Review>,
+    status: &mut Option<Result<String, String>>,
+) {
     let Some(s) = saving else { return };
     let answer = match s.rx.try_recv() {
         Err(TryRecvError::Empty) => return,
         a => a,
     };
-    let Some(Saving { say, .. }) = saving.take() else { return };
+    let Some(Saving { say, .. }) = saving.take() else {
+        return;
+    };
     match answer {
         Ok(Saved::Ask(mut r)) => {
             r.say = Some(say);
             *review = Some(r);
         }
-        Ok(Saved::Done(result, kept)) => *status = Some(result.map(|written| say(written.len(), kept))),
+        Ok(Saved::Done(result, kept)) => {
+            *status = Some(result.map(|written| say(written.len(), kept)))
+        }
         // The thread ended without an answer, so it panicked.
-        Err(_) => *status = Some(Err("Saving stopped on an error inside Texalith. Check the files in the save folder.".into())),
+        Err(_) => {
+            *status = Some(Err(
+                "Saving stopped on an error inside Texalith. Check the files in the save folder."
+                    .into(),
+            ))
+        }
+    }
+}
+
+/// Draws the overwrite dialog when `review` is `Some` and starts the approved write on Save.
+pub fn poll_dialog(
+    ctx: &egui::Context,
+    review: &mut Option<Review>,
+    saving: &mut Option<Saving>,
+    open: impl FnOnce() -> Vec<PathBuf>,
+) {
+    let Some(r) = review.as_mut() else { return };
+    match dialog(ctx, r) {
+        Some(true) => {
+            let r = review.take().expect("the dialog is open");
+            *saving = Some(start_write(ctx, r, open()));
+        }
+        Some(false) => *review = None,
+        None => {}
     }
 }
 
@@ -282,7 +401,12 @@ pub fn status_row(ui: &mut egui::Ui, saving: bool, status: &Option<Result<String
                 ui.label("Saving…");
             }
             Some(Ok(m)) => drop(ui.add(egui::Label::new(m).truncate())),
-            Some(Err(e)) => drop(ui.add(egui::Label::new(egui::RichText::new(e).color(ui.visuals().error_fg_color)).truncate())),
+            Some(Err(e)) => drop(
+                ui.add(
+                    egui::Label::new(egui::RichText::new(e).color(ui.visuals().error_fg_color))
+                        .truncate(),
+                ),
+            ),
             None => {}
         }
     });

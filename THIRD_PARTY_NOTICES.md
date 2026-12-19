@@ -8,14 +8,10 @@ Where a crate offers a choice of licences, `about.toml` records the choice: MIT 
 
 ## Shipped in the executable
 
-- **Tessalith crates** (https://github.com/Alistra-za/Tessalith, the commit pinned in `Cargo.toml`): `render3d` and `nif` are GPL-3.0-or-later; `engine` and `encoders-sys` are MPL-2.0. Parts of Texalith's `src/from_normal` and `src/rnm` are ports of Tessalith code.
-- **bc7e.ispc** (bc7enc_rdo commit b943862), Copyright (C) 2018-2021 Binomial LLC, Apache License 2.0 (`LICENSES/Apache-2.0-bc7e.txt`). Linked through `encoders-sys` as Tessalith's modified copy (its patch `0001-exact-opaque-alpha.patch`).
-- **rgbcx** (bc7enc_rdo commit b943862), Richard Geldreich, Jr., MIT or Public Domain (Unlicense); used under MIT (`LICENSES/bc7enc_rdo-LICENSE.txt`). Linked through `encoders-sys` as Tessalith's modified `rgbcx.h`.
-- **Intel ISPC Texture Compressor** (commit 79ddbc9), Copyright (c) 2016-2019 Intel Corporation, MIT (`LICENSES/ISPCTextureCompressor-license.txt`). Linked through `encoders-sys`.
-- **Studio HDRI** `studio_small_09` (Poly Haven, https://polyhaven.com/a/studio_small_09), CC0 1.0 Universal per Tessalith's record. Embedded by `render3d` as the 3D preview's background and ambient light.
+- **Tessalith crates** (https://github.com/Alistra-za/Tessalith, the commit pinned in `Cargo.toml`): `render3d`, `nif` and `texcore`, GPL-3.0-or-later. Parts of Texalith's `src/from_normal` and `src/rnm` are ports of Tessalith 2.1 code. Tessalith's engine and its encoders are used by one test and are not in the executable.
+- **Community Shaders shader files**, embedded by `render3d`: the 57 shader files and `SettingsDefault.json` of Community Shaders 1.9.0 (AIO build 2026-10-03), unmodified. GPL-3.0 with the Modding Exception and the GPL-3.0 Linking Exception; some files carry MIT, Apache-2.0 or Unlicense code. The licence, the exceptions, upstream's per-file table and the Unlicense text for `WetnessEffects/optimized-ggx.hlsli` are in `LICENSES/community-shaders` (`COPYING.txt`, `EXCEPTIONS.md`, `THIRD_PARTY.md`, `LICENSE-Perapechka-MIT.txt`, `LICENSE-SebH-MIT.txt`, `Unlicense-optimized-ggx.txt`). Tessalith's own per-file record for exactly these files, with the terms of the Luma Framework code in `Common/Color.hlsli`, is in its `THIRD_PARTY_NOTICES.md` at the pinned commit.
 - **egui's default fonts** (`epaint_default_fonts`): Ubuntu-Light (Ubuntu Font Licence 1.0), NotoEmoji-Regular (SIL Open Font License 1.1), Hack and emoji-icon-font (MIT). The licence texts are in `THIRD_PARTY_LICENSES.md`.
 
 ## Shipped beside the executable
 
-- **Community Shaders shader files** in `cs-shaders\shaders`, unmodified copies of the build named in `cs-shaders\PIN.toml`. GPL-3.0 with the Modding Exception and the GPL-3.0 Linking Exception; some files carry MIT or Apache-2.0 code. The licence, the exceptions and the per-file table are in `cs-shaders\licenses` (`COPYING.txt`, `EXCEPTIONS.md`, `THIRD_PARTY.md`).
 - The emblem (`docs/assets/texalith-emblem.png`) and the icon (`assets/texalith.ico`, `assets/texalith-256.png`) are Texalith's own, made from Tessalith's emblem by the project author.

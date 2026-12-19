@@ -2,9 +2,9 @@
 use super::blend::{apply, encode};
 use super::Input;
 use crate::preview_maps::{self, Maps};
-use engine::image::Rgba32F;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
+use texcore::image::Rgba32F;
 
 pub struct Job {
     pub id: u64,
@@ -27,7 +27,12 @@ pub struct Output {
 pub fn compute(job: &Job) -> Output {
     let mut work = (*job.base).clone();
     apply(&mut work, &job.layers);
-    Output { id: job.id, size: (work.width, work.height), px: encode(work), preview: None }
+    Output {
+        id: job.id,
+        size: (work.width, work.height),
+        px: encode(work),
+        preview: None,
+    }
 }
 
 /// `compute` with the preview's maps packed: what the blend thread sends, so the UI thread packs nothing.
@@ -61,25 +66,45 @@ mod tests {
     use super::*;
     use crate::rnm::blend::{decode_base, encode};
     use crate::rnm::{Input, Kind, Layer};
-    use engine::image::Rgba32F;
     use std::sync::Arc;
     use std::time::Duration;
+    use texcore::image::Rgba32F;
 
     fn base() -> Arc<Rgba32F> {
         let mut img = Rgba32F::new(8, 4, [0.0; 4]);
         for (i, p) in img.px.iter_mut().enumerate() {
-            *p = [0.5 + 0.02 * (i % 5) as f32, 0.5 - 0.01 * (i % 3) as f32, 1.0, i as f32 / 31.0];
+            *p = [
+                0.5 + 0.02 * (i % 5) as f32,
+                0.5 - 0.01 * (i % 3) as f32,
+                1.0,
+                i as f32 / 31.0,
+            ];
         }
         Arc::new(decode_base(&img))
     }
 
     fn job(id: u64, layers: Vec<Input>) -> Job {
-        Job { id, base: base(), layers }
+        Job {
+            id,
+            base: base(),
+            layers,
+        }
     }
 
     fn detail() -> Vec<Input> {
-        let d = Rgba32F { width: 3, height: 3, px: (0..9).map(|k| [0.3 + 0.05 * k as f32, 0.6, 0.9, 1.0]).collect() };
-        vec![Input { set: Layer::new(Kind::Detail), img: Arc::new(d), mask: None, ao: None }]
+        let d = Rgba32F {
+            width: 3,
+            height: 3,
+            px: (0..9)
+                .map(|k| [0.3 + 0.05 * k as f32, 0.6, 0.9, 1.0])
+                .collect(),
+        };
+        vec![Input {
+            set: Layer::new(Kind::Detail),
+            img: Arc::new(d),
+            mask: None,
+            ao: None,
+        }]
     }
 
     #[test]
@@ -88,7 +113,12 @@ mod tests {
         let o = compute(&j);
         assert_eq!((o.id, o.size), (7, (8, 4)));
         assert!(o.px.iter().zip(&j.base.px).all(|(a, b)| a[3] == b[3]));
-        assert!(o.px.iter().zip(encode((*j.base).clone())).any(|(a, b)| a[..3] != b[..3]), "the detail must change something");
+        assert!(
+            o.px.iter()
+                .zip(encode((*j.base).clone()))
+                .any(|(a, b)| a[..3] != b[..3]),
+            "the detail must change something"
+        );
     }
 
     #[test]
@@ -97,7 +127,10 @@ mod tests {
         let n = &o.preview.as_ref().expect("packed maps")["n"];
         let u = |at: usize| u32::from_le_bytes(n[at..at + 4].try_into().unwrap());
         assert_eq!((u(16), u(12)), (8, 4)); // the DDS header's width and height
-        assert_eq!(**o.preview.as_ref().unwrap(), preview_maps::normal_only(o.size, &o.px));
+        assert_eq!(
+            **o.preview.as_ref().unwrap(),
+            preview_maps::normal_only(o.size, &o.px)
+        );
     }
 
     #[test]
@@ -122,11 +155,22 @@ mod tests {
         tx.send(job(1, detail())).unwrap();
         let first = rx.recv_timeout(Duration::from_secs(10)).expect("output 1");
         assert_eq!(first.id, 1);
-        assert!(first.preview.is_some(), "the thread packs the preview's maps, so the window's thread does not");
+        assert!(
+            first.preview.is_some(),
+            "the thread packs the preview's maps, so the window's thread does not"
+        );
         tx.send(job(2, detail())).unwrap();
         tx.send(job(3, detail())).unwrap();
         drop(gate_tx);
-        assert_eq!(rx.recv_timeout(Duration::from_secs(10)).expect("output 3").id, 3);
-        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "job 2 never arrives");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(10))
+                .expect("output 3")
+                .id,
+            3
+        );
+        assert!(
+            rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "job 2 never arrives"
+        );
     }
 }

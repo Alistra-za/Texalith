@@ -2,11 +2,18 @@
 //! `crates/gui/src/model/cube_cross.rs`.
 use super::import::HCROSS;
 use eframe::egui;
-use engine::cube::Cube;
-use engine::ops::linear_to_game_gamma;
+use texcore::cube::Cube;
+use texcore::transfer::linear_to_game_gamma;
 
 /// The face names, in face order (+X -X +Y -Y +Z -Z), as drawn on the cross.
-pub const FACE_LABELS: [&str; 6] = ["+X east", "\u{2212}X west", "+Y north", "\u{2212}Y south", "+Z up", "\u{2212}Z down"];
+pub const FACE_LABELS: [&str; 6] = [
+    "+X east",
+    "\u{2212}X west",
+    "+Y north",
+    "\u{2212}Y south",
+    "+Z up",
+    "\u{2212}Z down",
+];
 
 /// The largest face edge the cross draws.
 pub const PREVIEW_MAX: u32 = 512;
@@ -23,7 +30,8 @@ pub fn cross_image(c: &Cube) -> egui::ColorImage {
         for y in 0..n {
             for x in 0..n {
                 let p = face.px[y * k * size + x * k];
-                px[(row as usize * n + y) * w + col as usize * n + x] = egui::Color32::from_rgb(code(p[0]), code(p[1]), code(p[2]));
+                px[(row as usize * n + y) * w + col as usize * n + x] =
+                    egui::Color32::from_rgb(code(p[0]), code(p[1]), code(p[2]));
             }
         }
     }
@@ -33,17 +41,29 @@ pub fn cross_image(c: &Cube) -> egui::ColorImage {
 /// The cross scaled to fit the space left, each face's label at its cell's top-left. `texture` is made on first use;
 /// the caller drops it when a new cube arrives.
 pub fn draw(ui: &mut egui::Ui, c: &Cube, texture: &mut Option<egui::TextureHandle>) {
-    let t = texture.get_or_insert_with(|| ui.ctx().load_texture("cube-cross", cross_image(c), egui::TextureOptions::NEAREST));
+    let t = texture.get_or_insert_with(|| {
+        ui.ctx()
+            .load_texture("cube-cross", cross_image(c), egui::TextureOptions::NEAREST)
+    });
     let avail = ui.available_size() - egui::vec2(16.0, 16.0);
     let cell = (avail.x / 4.0).min(avail.y / 3.0).max(8.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0 * cell, 3.0 * cell) + egui::vec2(16.0, 16.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(4.0 * cell, 3.0 * cell) + egui::vec2(16.0, 16.0),
+        egui::Sense::hover(),
+    );
     let rect = rect.shrink(8.0);
     let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    ui.painter_at(rect).image(t.id(), rect, uv, egui::Color32::WHITE);
+    ui.painter_at(rect)
+        .image(t.id(), rect, uv, egui::Color32::WHITE);
     for (label, &(col, row)) in FACE_LABELS.iter().zip(&HCROSS) {
         let at = rect.min + egui::vec2(col as f32 * cell + 4.0, row as f32 * cell + 4.0);
-        let text = egui::RichText::new(*label).color(egui::Color32::WHITE).background_color(egui::Color32::from_black_alpha(170));
-        ui.put(egui::Rect::from_min_size(at, egui::vec2(cell - 8.0, 20.0)), egui::Label::new(text).truncate());
+        let text = egui::RichText::new(*label)
+            .color(egui::Color32::WHITE)
+            .background_color(egui::Color32::from_black_alpha(170));
+        ui.put(
+            egui::Rect::from_min_size(at, egui::vec2(cell - 8.0, 20.0)),
+            egui::Label::new(text).truncate(),
+        );
     }
 }
 
@@ -51,9 +71,9 @@ pub fn draw(ui: &mut egui::Ui, c: &Cube, texture: &mut Option<egui::TextureHandl
 mod tests {
     use super::*;
     use crate::cube::import::HCROSS;
-    use engine::cube::Cube;
-    use engine::image::Rgba32F;
-    use engine::ops::linear_to_game_gamma;
+    use texcore::cube::Cube;
+    use texcore::image::Rgba32F;
+    use texcore::transfer::linear_to_game_gamma;
 
     fn code(v: f32) -> u8 {
         (linear_to_game_gamma(v) * 255.0).round() as u8
@@ -62,17 +82,30 @@ mod tests {
     #[test]
     fn cross_puts_each_face_in_its_cell() {
         let size = 4u32;
-        let colours: [[f32; 4]; 6] = std::array::from_fn(|i| [i as f32 / 8.0 + 0.1, 0.5, 0.25, 1.0]);
-        let c = Cube { size, faces: colours.map(|v| Rgba32F::new(size, size, v)) };
+        let colours: [[f32; 4]; 6] =
+            std::array::from_fn(|i| [i as f32 / 8.0 + 0.1, 0.5, 0.25, 1.0]);
+        let c = Cube {
+            size,
+            faces: colours.map(|v| Rgba32F::new(size, size, v)),
+        };
         let img = cross_image(&c);
         assert_eq!(img.size, [16, 12]);
-        let centre = |col: u32, row: u32| img.pixels[((row * size + 2) * 16 + col * size + 2) as usize];
+        let centre =
+            |col: u32, row: u32| img.pixels[((row * size + 2) * 16 + col * size + 2) as usize];
         for (i, &(col, row)) in HCROSS.iter().enumerate() {
             let v = colours[i];
-            assert_eq!(centre(col, row), egui::Color32::from_rgb(code(v[0]), code(v[1]), code(v[2])), "face {i}");
+            assert_eq!(
+                centre(col, row),
+                egui::Color32::from_rgb(code(v[0]), code(v[1]), code(v[2])),
+                "face {i}"
+            );
         }
         for (col, row) in [(0, 0), (2, 0), (3, 0), (0, 2), (2, 2), (3, 2)] {
-            assert_eq!(centre(col, row), egui::Color32::TRANSPARENT, "cell ({col}, {row}) is empty");
+            assert_eq!(
+                centre(col, row),
+                egui::Color32::TRANSPARENT,
+                "cell ({col}, {row}) is empty"
+            );
         }
     }
 
@@ -86,7 +119,16 @@ mod tests {
             }
         }
         let blank = Rgba32F::new(n, n, [0.0, 0.0, 0.0, 1.0]);
-        let c = Cube { size: n, faces: std::array::from_fn(|i| if i == 0 { stripes.clone() } else { blank.clone() }) };
+        let c = Cube {
+            size: n,
+            faces: std::array::from_fn(|i| {
+                if i == 0 {
+                    stripes.clone()
+                } else {
+                    blank.clone()
+                }
+            }),
+        };
         let img = cross_image(&c);
         assert_eq!(img.size, [2048, 1536]);
         let (col, row) = HCROSS[0];
@@ -107,7 +149,10 @@ mod tests {
             *p = [i as f32 / 8.0, 0.0, 0.0, 1.0];
         }
         let blank = Rgba32F::new(size, size, [0.0, 0.0, 0.0, 1.0]);
-        let c = Cube { size, faces: std::array::from_fn(|i| if i == 0 { ramp.clone() } else { blank.clone() }) };
+        let c = Cube {
+            size,
+            faces: std::array::from_fn(|i| if i == 0 { ramp.clone() } else { blank.clone() }),
+        };
         let img = cross_image(&c);
         let (col, row) = HCROSS[0];
         for y in 0..size {

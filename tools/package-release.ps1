@@ -1,6 +1,6 @@
 #Requires -Version 7
 # Builds (unless -NoBuild) and packages the release zip: dist/Texalith-<version>-win-x64.zip + SHA256SUMS.txt.
-# Run from anywhere. The zip holds texalith.exe, cs-shaders beside it, and the named files only.
+# Run from anywhere. The zip holds texalith.exe and the named files only.
 #   tools\package-release.ps1                  build, stage, zip
 #   tools\package-release.ps1 -Suffix alpha.1  names it Texalith-0.1.0-alpha.1-win-x64.zip
 #   tools\package-release.ps1 -NoBuild -TargetDir <dir holding texalith.exe>
@@ -41,19 +41,17 @@ Remove-Item -Recurse -Force $stage, $zip -ErrorAction SilentlyContinue
 New-Item -ItemType Directory (Join-Path $stage 'docs') | Out-Null
 
 $exe = Join-Path $TargetDir 'texalith.exe'
+$cliExe = Join-Path $TargetDir 'texalith-cli.exe'
 if (-not (Test-Path $exe)) { throw "missing $exe" }
+if (-not (Test-Path $cliExe)) { throw "missing $cliExe" }
 Copy-Item $exe $stage
+Copy-Item $cliExe $stage
 foreach ($f in 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES.md') {
     Copy-Item (Join-Path $root $f) $stage
 }
 Copy-Item (Join-Path $root 'docs\Guide.md') (Join-Path $stage 'docs')
 Copy-Item (Join-Path $root 'docs\assets') (Join-Path $stage 'docs\assets') -Recurse # the emblem README.md shows
 Copy-Item (Join-Path $root 'LICENSES') (Join-Path $stage 'LICENSES') -Recurse
-# texalith.exe reads its shaders from cs-shaders beside it (src/bundle.rs).
-Copy-Item (Join-Path $root 'assets\cs-shaders') (Join-Path $stage 'cs-shaders') -Recurse
-$tracked = @(git ls-files assets/cs-shaders).Count
-$staged = @(Get-ChildItem (Join-Path $stage 'cs-shaders') -Recurse -File).Count
-if ($tracked -ne $staged) { throw "cs-shaders: $staged files staged, $tracked tracked" }
 # The source this build corresponds to (GPL): this repo's commit and the Tessalith commit it was built against.
 $tess = [regex]::Match((Get-Content Cargo.toml -Raw), 'Tessalith", rev = "([0-9a-f]{40})"').Groups[1].Value
 if (-not $tess) { throw 'no Tessalith rev in Cargo.toml' }
@@ -61,7 +59,7 @@ if (-not $tess) { throw 'no Tessalith rev in Cargo.toml' }
     Set-Content (Join-Path $stage 'BUILD.txt') -Encoding ascii
 
 Compress-Archive -Path $stage -DestinationPath $zip
-$sums = foreach ($f in $zip, (Join-Path $stage 'texalith.exe')) {
+$sums = foreach ($f in $zip, (Join-Path $stage 'texalith.exe'), (Join-Path $stage 'texalith-cli.exe')) {
     $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
     "$h  $(Split-Path -Leaf $f)"
 }

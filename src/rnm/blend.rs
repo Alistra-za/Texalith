@@ -4,16 +4,16 @@
 use super::{Input, Kind};
 use crate::from_normal::maps::Gray;
 use crate::resample::resample;
-use engine::image::Rgba32F;
 use rayon::prelude::*;
 use std::borrow::Cow;
+use texcore::image::Rgba32F;
 
 type V3 = [f32; 3];
 
-/// Tessalith's degenerate-normal rule: divide when the length is above 1e-8, otherwise straight up.
+/// Tessalith's degenerate-normal rule: divide when the length is finite and above 1e-8, otherwise straight up.
 fn unit(v: V3) -> V3 {
     let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if len > 1e-8 {
+    if len.is_finite() && len > 1e-8 {
         [v[0] / len, v[1] / len, v[2] / len]
     } else {
         [0.0, 0.0, 1.0]
@@ -24,7 +24,11 @@ fn unit(v: V3) -> V3 {
 /// with z clamped at 0; `flip` negates Y.
 pub fn decode(c: [f32; 4], s: f32, flip: bool) -> [f32; 3] {
     let y = (2.0 * c[1] - 1.0) * s;
-    let t = [(2.0 * c[0] - 1.0) * s, if flip { -y } else { y }, (2.0 * c[2] - 1.0) * s];
+    let t = [
+        (2.0 * c[0] - 1.0) * s,
+        if flip { -y } else { y },
+        (2.0 * c[2] - 1.0) * s,
+    ];
     unit([t[0], t[1], (t[2].abs() + 1.0 - s).max(0.0)])
 }
 
@@ -70,20 +74,33 @@ pub fn decode_base(img: &Rgba32F) -> Rgba32F {
             [x, y, (1.0 - x * x - y * y).max(0.0).sqrt(), p[3]]
         })
         .collect();
-    Rgba32F { width: img.width, height: img.height, px }
+    Rgba32F {
+        width: img.width,
+        height: img.height,
+        px,
+    }
 }
 
 /// Unit vectors back to stored texels, `(v + 1) / 2`, alpha kept. The work image's own buffer becomes the output: at
 /// 8192 a second one is a gigabyte.
 pub fn encode(work: Rgba32F) -> Vec<[f32; 4]> {
     let mut px = work.px;
-    px.par_iter_mut().for_each(|p| put(p, [(p[0] + 1.0) / 2.0, (p[1] + 1.0) / 2.0, (p[2] + 1.0) / 2.0]));
+    px.par_iter_mut().for_each(|p| {
+        put(
+            p,
+            [(p[0] + 1.0) / 2.0, (p[1] + 1.0) / 2.0, (p[2] + 1.0) / 2.0],
+        )
+    });
     px
 }
 
 /// The red channel of `img`: all the blend reads of a mask or an AO map, at a quarter of the memory.
 pub fn red(img: &Rgba32F) -> Gray {
-    Gray { width: img.width, height: img.height, px: img.px.iter().map(|p| p[0]).collect() }
+    Gray {
+        width: img.width,
+        height: img.height,
+        px: img.px.iter().map(|p| p[0]).collect(),
+    }
 }
 
 /// `g` at `size`: its own texels when the size is the blend's, as a mask made for the base has.
@@ -93,7 +110,11 @@ fn plane(g: &Gray, size: (u32, u32)) -> Cow<'_, [f32]> {
     if (g.width, g.height) == size {
         return Cow::Borrowed(&g.px);
     }
-    let wide = Rgba32F { width: g.width, height: g.height, px: g.px.iter().map(|&v| [v, 0.0, 0.0, 1.0]).collect() };
+    let wide = Rgba32F {
+        width: g.width,
+        height: g.height,
+        px: g.px.iter().map(|&v| [v, 0.0, 0.0, 1.0]).collect(),
+    };
     Cow::Owned(resample(&wide, size).px.iter().map(|p| p[0]).collect())
 }
 
@@ -104,7 +125,9 @@ fn put(px: &mut [f32; 4], v: V3) {
 /// Blend `layers` into `work` (unit vectors, as `decode_base` gives), first to last.
 pub fn apply(work: &mut Rgba32F, layers: &[Input]) {
     let size = (work.width, work.height);
-    work.px.par_iter_mut().for_each(|px| put(px, unit([px[0], px[1], px[2]])));
+    work.px
+        .par_iter_mut()
+        .for_each(|px| put(px, unit([px[0], px[1], px[2]])));
     for l in layers {
         let (k, flip) = (l.set.strength, l.set.flip);
         let mask = l.mask.as_ref().map(|m| plane(m, size));
@@ -137,6 +160,11 @@ pub fn apply(work: &mut Rgba32F, layers: &[Input]) {
                         Some(a) => bent_weight(k, l.set.ao_power, a[i], m(i)),
                         None => k * m(i),
                     };
+                    let w = if w.is_finite() {
+                        w.clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
                     put(
                         px,
                         unit([
@@ -150,7 +178,10 @@ pub fn apply(work: &mut Rgba32F, layers: &[Input]) {
             Kind::Detail => {
                 let src = resample(&l.img, size);
                 work.px.par_iter_mut().enumerate().for_each(|(i, px)| {
-                    put(px, rnm([px[0], px[1], px[2]], decode(src.px[i], k * m(i), flip)));
+                    put(
+                        px,
+                        rnm([px[0], px[1], px[2]], decode(src.px[i], k * m(i), flip)),
+                    );
                 });
             }
         }
@@ -185,18 +216,30 @@ mod tests {
     /// A non-flat unit-normal base, so a blend that does nothing differs from one that did something.
     fn base(n: u32) -> Rgba32F {
         let b = img(n, n, |x, y| {
-            let v = unit([0.3 * (x as f32 / 5.0).sin(), 0.25 * (y as f32 / 4.0).cos(), 1.0]);
+            let v = unit([
+                0.3 * (x as f32 / 5.0).sin(),
+                0.25 * (y as f32 / 4.0).cos(),
+                1.0,
+            ]);
             [v[0], v[1], v[2], 1.0]
         });
         (*b).clone()
     }
 
     fn textured(x: u32, y: u32) -> [f32; 4] {
-        [(40 + x * 11) as f32 / 255.0, (200 - y * 9) as f32 / 255.0, (150 + x * 3) as f32 / 255.0, 1.0]
+        [
+            (40 + x * 11) as f32 / 255.0,
+            (200 - y * 9) as f32 / 255.0,
+            (150 + x * 3) as f32 / 255.0,
+            1.0,
+        ]
     }
 
     fn max_diff(a: &Rgba32F, b: &Rgba32F) -> f32 {
-        a.px.iter().zip(&b.px).flat_map(|(p, q)| (0..3).map(move |i| (p[i] - q[i]).abs())).fold(0.0, f32::max)
+        a.px.iter()
+            .zip(&b.px)
+            .flat_map(|(p, q)| (0..3).map(move |i| (p[i] - q[i]).abs()))
+            .fold(0.0, f32::max)
     }
 
     fn run(layers: &[Input]) -> Rgba32F {
@@ -206,7 +249,12 @@ mod tests {
     }
 
     fn one(kind: Kind, img: Arc<Rgba32F>) -> Vec<Input> {
-        vec![Input { set: Layer::new(kind), img, mask: None, ao: None }]
+        vec![Input {
+            set: Layer::new(kind),
+            img,
+            mask: None,
+            ao: None,
+        }]
     }
 
     /// `v` with `mask` on its last layer.
@@ -240,7 +288,11 @@ mod tests {
 
     #[test]
     fn strength_zero_is_flat_and_flip_negates_y() {
-        assert!(close(decode([0.9, 0.1, 0.6, 1.0], 0.0, false), [0.0, 0.0, 1.0], 1e-6));
+        assert!(close(
+            decode([0.9, 0.1, 0.6, 1.0], 0.0, false),
+            [0.0, 0.0, 1.0],
+            1e-6
+        ));
         let a = decode([0.7, 0.3, 0.9, 1.0], 1.0, false);
         let b = decode([0.7, 0.3, 0.9, 1.0], 1.0, true);
         assert!(close(a, [b[0], -b[1], b[2]], 1e-6));
@@ -265,7 +317,11 @@ mod tests {
 
     #[test]
     fn bent_weight_follows_the_occlusion() {
-        for (ao, want) in [(1.0f32, 0.0f32), (0.5, 0.35 * 0.5f32.powf(1.5)), (0.0, 0.35)] {
+        for (ao, want) in [
+            (1.0f32, 0.0f32),
+            (0.5, 0.35 * 0.5f32.powf(1.5)),
+            (0.0, 0.35),
+        ] {
             assert!((bent_weight(0.35, 1.5, ao, 1.0) - want).abs() < 1e-6);
         }
         assert_eq!(bent_weight(0.35, 1.5, 0.0, 0.0), 0.0);
@@ -278,9 +334,23 @@ mod tests {
             px[3] = i as f32 / 255.0;
         }
         let before = work.clone();
-        apply(&mut work, &one(Kind::Detail, img(16, 16, |x, y| [x as f32 / 16.0, y as f32 / 16.0, 0.8, 1.0])));
-        assert!(work.px.iter().zip(&before.px).all(|(a, b)| a[3].to_bits() == b[3].to_bits()));
-        assert!(work.px.iter().zip(&before.px).any(|(a, b)| a[..3] != b[..3]));
+        apply(
+            &mut work,
+            &one(
+                Kind::Detail,
+                img(16, 16, |x, y| [x as f32 / 16.0, y as f32 / 16.0, 0.8, 1.0]),
+            ),
+        );
+        assert!(work
+            .px
+            .iter()
+            .zip(&before.px)
+            .all(|(a, b)| a[3].to_bits() == b[3].to_bits()));
+        assert!(work
+            .px
+            .iter()
+            .zip(&before.px)
+            .any(|(a, b)| a[..3] != b[..3]));
     }
 
     #[test]
@@ -291,7 +361,10 @@ mod tests {
         assert!(max_diff(&black, &none) < 1e-4);
         let white = run(&masked(plain.clone(), solid([1.0; 4])));
         assert!(max_diff(&white, &run(&plain)) < 1e-6);
-        assert!(max_diff(&white, &none) > 1e-3, "the layer must do something");
+        assert!(
+            max_diff(&white, &none) > 1e-3,
+            "the layer must do something"
+        );
     }
 
     /// AO channel 0 is a raw AO map's R, channel 2 the B of a packed file (R deliberately differs from B).
@@ -303,7 +376,14 @@ mod tests {
         let mut weighted = none.clone();
         for (px, c) in weighted.px.iter_mut().zip(&src.px) {
             let b = decode(*c, 1.0, false);
-            put(px, unit([px[0] * (1.0 - k) + b[0] * k, px[1] * (1.0 - k) + b[1] * k, px[2] * (1.0 - k) + b[2] * k]));
+            put(
+                px,
+                unit([
+                    px[0] * (1.0 - k) + b[0] * k,
+                    px[1] * (1.0 - k) + b[1] * k,
+                    px[2] * (1.0 - k) + b[2] * k,
+                ]),
+            );
         }
         // The AO map is its file's red channel.
         let with_ao = |rgba: [f32; 4], use_ao: bool| {
@@ -335,8 +415,14 @@ mod tests {
         let mut seen = 0.0f32;
         for y in 1..15u32 {
             for x in 1..15u32 {
-                let v: Vec<f32> =
-                    (0..3).map(|c| (0..4).map(|k| b.at(2 * x + k % 2, 2 * y + k / 2)[c]).sum::<f32>() / 4.0).collect();
+                let v: Vec<f32> = (0..3)
+                    .map(|c| {
+                        (0..4)
+                            .map(|k| b.at(2 * x + k % 2, 2 * y + k / 2)[c])
+                            .sum::<f32>()
+                            / 4.0
+                    })
+                    .collect();
                 let u = a.at(x, y);
                 for c in 0..3 {
                     assert!((u[c] - v[c]).abs() < 0.03, "({x},{y}) {u:?} vs {v:?}");
@@ -359,9 +445,25 @@ mod tests {
 
     #[test]
     fn apply_follows_the_order() {
-        let (d1, d2) = (img(16, 16, textured), img(16, 16, |x, y| textured(15 - y, x)));
-        let a = Input { set: Layer::new(Kind::Detail), img: d1.clone(), mask: None, ao: None };
-        let c = Input { set: Layer { strength: 0.3, ..Layer::new(Kind::Detail) }, img: d2.clone(), mask: None, ao: None };
+        let (d1, d2) = (
+            img(16, 16, textured),
+            img(16, 16, |x, y| textured(15 - y, x)),
+        );
+        let a = Input {
+            set: Layer::new(Kind::Detail),
+            img: d1.clone(),
+            mask: None,
+            ao: None,
+        };
+        let c = Input {
+            set: Layer {
+                strength: 0.3,
+                ..Layer::new(Kind::Detail)
+            },
+            img: d2.clone(),
+            mask: None,
+            ao: None,
+        };
         let (s1, s2) = (a.set.strength, c.set.strength);
         let b = base(16);
         let fold = |first: bool| {
@@ -369,7 +471,14 @@ mod tests {
             for (j, px) in w.px.iter_mut().enumerate() {
                 let (a, c) = (decode(d1.px[j], s1, false), decode(d2.px[j], s2, false));
                 let n = [px[0], px[1], px[2]];
-                put(px, if first { rnm(rnm(n, a), c) } else { rnm(rnm(n, c), a) });
+                put(
+                    px,
+                    if first {
+                        rnm(rnm(n, a), c)
+                    } else {
+                        rnm(rnm(n, c), a)
+                    },
+                );
             }
             w
         };
@@ -382,11 +491,23 @@ mod tests {
 
     #[test]
     fn layers_of_any_size_are_resampled_to_the_base() {
-        let wave = |a: f32| move |x: u32, y: u32| [0.5 + 0.3 * (x as f32 * a).sin(), 0.5 + 0.3 * (y as f32 * a).cos(), 0.9, 1.0];
+        let wave = |a: f32| {
+            move |x: u32, y: u32| {
+                [
+                    0.5 + 0.3 * (x as f32 * a).sin(),
+                    0.5 + 0.3 * (y as f32 * a).cos(),
+                    0.9,
+                    1.0,
+                ]
+            }
+        };
         let mut i = one(Kind::Bent, img(16, 16, wave(0.2)));
         i[0].ao = Some(Arc::new(red(&img(48, 48, |x, _| [x as f32 / 47.0; 4]))));
         i.extend(one(Kind::Bump, img(24, 24, wave(0.4))));
-        i.extend(masked(one(Kind::Detail, img(64, 64, wave(0.7))), img(7, 5, |x, _| [x as f32 / 6.0, 0.0, 0.0, 1.0])));
+        i.extend(masked(
+            one(Kind::Detail, img(64, 64, wave(0.7))),
+            img(7, 5, |x, _| [x as f32 / 6.0, 0.0, 0.0, 1.0]),
+        ));
         let mut w = base(32);
         apply(&mut w, &i);
         assert_eq!((w.width, w.height), (32, 32));
@@ -406,7 +527,9 @@ mod tests {
 
     #[test]
     fn ao_is_ignored_off_a_bent_layer_or_with_bend_in_shadows_off() {
-        let ao = Arc::new(red(&img(16, 16, |x, y| [(x * y) as f32 / 225.0, 0.0, 0.0, 1.0])));
+        let ao = Arc::new(red(&img(16, 16, |x, y| {
+            [(x * y) as f32 / 225.0, 0.0, 0.0, 1.0]
+        })));
         let mut i = one(Kind::Bump, img(16, 16, textured));
         i.extend(one(Kind::Detail, img(16, 16, |x, y| textured(y, x))));
         let without = run(&i);
@@ -422,11 +545,24 @@ mod tests {
 
     #[test]
     fn a_two_channel_base_gets_its_z_back() {
-        let two = img(2, 1, |x, _| if x == 0 { [0.5, 0.5, 0.0, 0.3] } else { [1.0, 0.5, 0.0, 1.0] });
+        let two = img(2, 1, |x, _| {
+            if x == 0 {
+                [0.5, 0.5, 0.0, 0.3]
+            } else {
+                [1.0, 0.5, 0.0, 1.0]
+            }
+        });
         let d = decode_base(&two);
         assert_eq!(d.px, vec![[0.0, 0.0, 1.0, 0.3], [1.0, 0.0, 0.0, 1.0]]);
         let n = unit([0.3, -0.2, 0.9]);
-        let x = img(1, 1, |_, _| [(n[0] + 1.0) / 2.0, (n[1] + 1.0) / 2.0, (n[2] + 1.0) / 2.0, 0.7]);
+        let x = img(1, 1, |_, _| {
+            [
+                (n[0] + 1.0) / 2.0,
+                (n[1] + 1.0) / 2.0,
+                (n[2] + 1.0) / 2.0,
+                0.7,
+            ]
+        });
         let back = encode(decode_base(&x));
         for c in 0..3 {
             assert!((back[0][c] - x.px[0][c]).abs() < 1e-6, "{back:?}");
@@ -446,7 +582,12 @@ mod tests {
     #[test]
     fn each_bent_layer_reads_its_own_ao() {
         let src = img(16, 16, textured);
-        let bent = |ao: f32| Input { set: Layer::new(Kind::Bent), img: src.clone(), mask: None, ao: Some(Arc::new(red(&solid([ao, 0.0, 0.0, 1.0])))) };
+        let bent = |ao: f32| Input {
+            set: Layer::new(Kind::Bent),
+            img: src.clone(),
+            mask: None,
+            ao: Some(Arc::new(red(&solid([ao, 0.0, 0.0, 1.0])))),
+        };
         let open = run(&[bent(0.0)]);
         // The first layer's AO is white, so its weight is 0 and only the second bends the base.
         assert!(max_diff(&run(&[bent(1.0), bent(0.0)]), &open) < 1e-6);
@@ -457,7 +598,10 @@ mod tests {
     fn seven_layers_blend_in_list_order() {
         let layers: Vec<Input> = (0..7u32)
             .map(|k| Input {
-                set: Layer { strength: 0.2 + 0.1 * k as f32, ..Layer::new(Kind::Detail) },
+                set: Layer {
+                    strength: 0.2 + 0.1 * k as f32,
+                    ..Layer::new(Kind::Detail)
+                },
                 img: img(16, 16, move |x, y| textured((x + k) % 16, (y + 2 * k) % 16)),
                 mask: None,
                 ao: None,
@@ -472,5 +616,30 @@ mod tests {
             put(px, n);
         }
         assert!(max_diff(&run(&layers), &want) < 1e-6);
+    }
+
+    #[test]
+    fn bent_weight_clamps_to_unit_interval_and_unit_rejects_inf() {
+        assert_eq!(unit([f32::INFINITY, 0.0, 1.0]), [0.0, 0.0, 1.0]);
+        assert_eq!(unit([f32::NAN, 0.0, 1.0]), [0.0, 0.0, 1.0]);
+        let mut work = Rgba32F::new(2, 2, [0.0, 0.0, 1.0, 1.0]);
+        let b_norm = [0.9f32, 0.0, (1.0f32 - 0.81).sqrt()];
+        let bent_px = [b_norm[0] * 0.5 + 0.5, 0.5, b_norm[2] * 0.5 + 0.5, 1.0];
+        let layer = Input {
+            set: Layer {
+                strength: 2.0,
+                use_ao: false,
+                ..Layer::new(Kind::Bent)
+            },
+            img: Arc::new(Rgba32F::new(2, 2, bent_px)),
+            mask: None,
+            ao: None,
+        };
+        apply(&mut work, &[layer]);
+        for p in &work.px {
+            assert!(p[2] >= 0.0, "bent normal inverted: {p:?}");
+            assert!((p[0] - b_norm[0]).abs() < 1e-4, "{p:?} vs {b_norm:?}");
+            assert!((p[2] - b_norm[2]).abs() < 1e-4, "{p:?} vs {b_norm:?}");
+        }
     }
 }

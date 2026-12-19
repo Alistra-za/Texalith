@@ -4,9 +4,9 @@ use super::import::{cell, faces, fix, import};
 use super::make::{blur, face_size};
 use super::open::Opened;
 use super::{Flip, Ground, Settings, SourceType};
-use engine::cube::Cube;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
+use texcore::cube::Cube;
 
 pub struct Job {
     pub id: u64,
@@ -60,19 +60,25 @@ pub(crate) struct Cache {
 pub(crate) fn compute(job: &Job, cache: &mut Cache) -> Output {
     let s = &job.settings;
     let first = &job.opened.imgs[0];
-    let n = s.side.unwrap_or_else(|| face_size(s.softness, cell(job.source, first.width, first.height)));
+    let n = s
+        .side
+        .unwrap_or_else(|| face_size(s.softness, cell(job.source, first.width, first.height)));
     let key = ImportKey {
         source: job.source,
         n,
         fix: job.source.has_cells().then_some((s.face_turn, s.face_flip)),
         turn_bottom: job.source == SourceType::VCross && s.turn_bottom,
     };
-    let hit = cache.imported.as_ref().is_some_and(|(o, k, _)| Arc::ptr_eq(o, &job.opened) && *k == key);
+    let hit = cache
+        .imported
+        .as_ref()
+        .is_some_and(|(o, k, _)| Arc::ptr_eq(o, &job.opened) && *k == key);
     if !hit {
         // Freed first, so an old source's images and cubes are not held while the new one imports.
         (cache.imported, cache.shaped) = (None, None);
         let mut c = if job.source == SourceType::Faces {
-            faces(std::array::from_fn(|k| job.opened.imgs[k].as_ref()), n).expect("open() refuses unequal face files")
+            faces(std::array::from_fn(|k| job.opened.imgs[k].as_ref()), n)
+                .expect("open() refuses unequal face files")
         } else {
             import(first, job.source, n, key.turn_bottom)
         };
@@ -85,7 +91,11 @@ pub(crate) fn compute(job: &Job, cache: &mut Cache) -> Output {
         turn: s.turn,
         mirror: s.mirror,
         ground: s.ground,
-        horizon: if s.ground == Ground::Keep { 0.0 } else { s.horizon },
+        horizon: if s.ground == Ground::Keep {
+            0.0
+        } else {
+            s.horizon
+        },
         softness: s.softness,
     };
     if cache.shaped.as_ref().map(|(k, _)| k) != Some(&shape) {
@@ -101,7 +111,12 @@ pub(crate) fn compute(job: &Job, cache: &mut Cache) -> Output {
     }
     let mut cube = cache.shaped.as_ref().expect("filled above").1.clone();
     tone(&mut cube, s);
-    Output { id: job.id, n, cube, preview: None }
+    Output {
+        id: job.id,
+        n,
+        cube,
+        preview: None,
+    }
 }
 
 /// `compute` with the preview's map packed: what the cube thread sends, so the UI thread packs nothing.
@@ -137,9 +152,9 @@ mod tests {
     use crate::cube::open::Opened;
     use crate::cube::{Settings, SourceType};
     use crate::from_normal::files::Source;
-    use engine::image::Rgba32F;
     use std::sync::Arc;
     use std::time::Duration;
+    use texcore::image::Rgba32F;
 
     fn panorama() -> Arc<Opened> {
         let mut img = Rgba32F::new(512, 256, [0.0; 4]);
@@ -147,15 +162,27 @@ mod tests {
             *p = [(i % 512) as f32 / 512.0, 0.3, 0.6, 1.0];
         }
         Arc::new(Opened {
-            sources: vec![Source { path: "C:/in/sky.png".into(), sha256: "00".into() }],
+            sources: vec![Source {
+                path: "C:/in/sky.png".into(),
+                sha256: "00".into(),
+            }],
             imgs: vec![Arc::new(img)],
             detected: Some(SourceType::Panorama),
         })
     }
 
     fn job(id: u64, opened: &Arc<Opened>, softness: f32) -> Job {
-        let settings = Settings { source: Some(SourceType::Panorama), softness, ..Settings::default() };
-        Job { id, opened: opened.clone(), source: SourceType::Panorama, settings }
+        let settings = Settings {
+            source: Some(SourceType::Panorama),
+            softness,
+            ..Settings::default()
+        };
+        Job {
+            id,
+            opened: opened.clone(),
+            source: SourceType::Panorama,
+            settings,
+        }
     }
 
     #[test]
@@ -170,32 +197,69 @@ mod tests {
         tx.send(job(1, &o, 0.0)).unwrap();
         let first = rx.recv_timeout(Duration::from_secs(30)).expect("output 1");
         assert_eq!(first.id, 1);
-        assert!(first.preview.is_some(), "the thread packs the preview's maps, so the window's thread does not");
+        assert!(
+            first.preview.is_some(),
+            "the thread packs the preview's maps, so the window's thread does not"
+        );
         tx.send(job(2, &o, 0.0)).unwrap();
         tx.send(job(3, &o, 0.0)).unwrap();
         drop(gate_tx);
-        assert_eq!(rx.recv_timeout(Duration::from_secs(30)).expect("output 3").id, 3);
-        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "job 2 never arrives");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(30))
+                .expect("output 3")
+                .id,
+            3
+        );
+        assert!(
+            rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "job 2 never arrives"
+        );
     }
 
     fn with(opened: &Arc<Opened>, s: Settings) -> Job {
-        Job { id: 1, opened: opened.clone(), source: SourceType::Panorama, settings: s }
+        Job {
+            id: 1,
+            opened: opened.clone(),
+            source: SourceType::Panorama,
+            settings: s,
+        }
     }
 
     fn base() -> Settings {
-        Settings { source: Some(SourceType::Panorama), ..Settings::default() }
+        Settings {
+            source: Some(SourceType::Panorama),
+            ..Settings::default()
+        }
     }
 
     #[test]
     fn the_thread_packs_the_preview_cube() {
-        let o = finish(&with(&panorama(), Settings { side: Some(16), ..base() }), &mut Cache::default());
+        let o = finish(
+            &with(
+                &panorama(),
+                Settings {
+                    side: Some(16),
+                    ..base()
+                },
+            ),
+            &mut Cache::default(),
+        );
         let maps = o.preview.as_ref().expect("a packed map");
         assert_eq!(**maps, crate::preview_maps::cube_only(&o.cube));
     }
 
     #[test]
     fn an_explicit_side_size_wins_over_the_source_cell() {
-        let o = compute(&with(&panorama(), Settings { side: Some(256), ..base() }), &mut Cache::default());
+        let o = compute(
+            &with(
+                &panorama(),
+                Settings {
+                    side: Some(256),
+                    ..base()
+                },
+            ),
+            &mut Cache::default(),
+        );
         assert_eq!((o.n, o.cube.size), (256, 256));
     }
 
@@ -203,7 +267,16 @@ mod tests {
     fn a_face_fix_is_ignored_for_a_panorama() {
         let p = panorama();
         let plain = compute(&with(&p, base()), &mut Cache::default());
-        let fixed = compute(&with(&p, Settings { face_turn: [90; 6], ..base() }), &mut Cache::default());
+        let fixed = compute(
+            &with(
+                &p,
+                Settings {
+                    face_turn: [90; 6],
+                    ..base()
+                },
+            ),
+            &mut Cache::default(),
+        );
         assert!(plain.cube == fixed.cube);
     }
 
@@ -211,10 +284,31 @@ mod tests {
     fn a_tone_change_reuses_the_shaped_cube() {
         let p = panorama();
         let mut cache = Cache::default();
-        let soft = Settings { softness: 0.5, ..base() };
+        let soft = Settings {
+            softness: 0.5,
+            ..base()
+        };
         compute(&with(&p, soft.clone()), &mut cache);
-        compute(&with(&p, Settings { brightness: 1.0, ..soft.clone() }), &mut cache);
-        compute(&with(&p, Settings { colour: 0.5, ..soft.clone() }), &mut cache);
+        compute(
+            &with(
+                &p,
+                Settings {
+                    brightness: 1.0,
+                    ..soft.clone()
+                },
+            ),
+            &mut cache,
+        );
+        compute(
+            &with(
+                &p,
+                Settings {
+                    colour: 0.5,
+                    ..soft.clone()
+                },
+            ),
+            &mut cache,
+        );
         assert_eq!(cache.shaped_runs, 1);
         compute(&with(&p, Settings { turn: 30.0, ..soft }), &mut cache);
         assert_eq!(cache.shaped_runs, 2);

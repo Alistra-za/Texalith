@@ -19,13 +19,19 @@ fn rig<'a>() -> Harness<'a, CubeTab> {
 /// `rig` with `dt` seconds between frames; kittest's own step is a quarter second, longer than a slider's rest.
 fn rig_dt<'a>(dt: f32) -> Harness<'a, CubeTab> {
     let (jobs, outputs) = worker::spawn(|| {});
-    Harness::builder().with_size(egui::vec2(1280.0, 900.0)).with_step_dt(dt).build_ui_state(
-        |ui, tab: &mut CubeTab| {
-            tab.drain();
-            egui::Panel::left("column").resizable(false).exact_size(COLUMN_WIDTH).show(ui, |ui| tab.draw_column(ui));
-        },
-        CubeTab::new(jobs, outputs),
-    )
+    Harness::builder()
+        .with_size(egui::vec2(1280.0, 900.0))
+        .with_step_dt(dt)
+        .build_ui_state(
+            |ui, tab: &mut CubeTab| {
+                tab.drain();
+                egui::Panel::left("column")
+                    .resizable(false)
+                    .exact_size(COLUMN_WIDTH)
+                    .show(ui, |ui| tab.draw_column(ui));
+            },
+            CubeTab::new(jobs, outputs),
+        )
 }
 
 fn temp(name: &str) -> PathBuf {
@@ -38,7 +44,9 @@ fn temp(name: &str) -> PathBuf {
 /// A `w` x `h` 8-bit RGB PNG with a gradient, so no cross cell is flat by accident.
 fn png(dir: &Path, name: &str, w: u32, h: u32) -> PathBuf {
     let p = dir.join(name);
-    image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 4) as u8, (y * 8) as u8, 128])).save(&p).unwrap();
+    image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 4) as u8, (y * 8) as u8, 128]))
+        .save(&p)
+        .unwrap();
     p
 }
 
@@ -68,11 +76,16 @@ fn shown(h: &Harness<'_, CubeTab>, text: &str) -> bool {
 }
 
 fn combo(h: &Harness<'_, CubeTab>) -> String {
-    h.get_by_role_and_label(Role::ComboBox, "Source type").accesskit_node().value().map(|v| v.to_string()).unwrap_or_default()
+    h.get_by_role_and_label(Role::ComboBox, "Source type")
+        .accesskit_node()
+        .value()
+        .map(|v| v.to_string())
+        .unwrap_or_default()
 }
 
 fn pick(h: &mut Harness<'_, CubeTab>, name: &str) {
-    h.get_by_role_and_label(Role::ComboBox, "Source type").click();
+    h.get_by_role_and_label(Role::ComboBox, "Source type")
+        .click();
     h.run_steps(3);
     h.get_by_label(name).click();
     h.run_steps(3);
@@ -101,7 +114,9 @@ fn held_save(ctx: &egui::Context) -> (std::sync::mpsc::Sender<()>, texalith::sav
 }
 
 fn save_disabled(h: &Harness<'_, CubeTab>) -> bool {
-    h.get_by_role_and_label(Role::Button, "Save").accesskit_node().is_disabled()
+    h.get_by_role_and_label(Role::Button, "Save")
+        .accesskit_node()
+        .is_disabled()
 }
 
 #[test]
@@ -134,7 +149,10 @@ fn a_moving_brightness_slider_sends_no_job_until_it_rests() {
     let mut h = rig_dt(1.0 / 60.0);
     open(&mut h, &p);
     let sent = h.state().jobs_sent;
-    let c = h.get_by_role_and_label(Role::Slider, "Brightness").rect().center();
+    let c = h
+        .get_by_role_and_label(Role::Slider, "Brightness")
+        .rect()
+        .center();
     h.hover_at(c);
     h.step();
     h.drag_at(c);
@@ -145,7 +163,11 @@ fn a_moving_brightness_slider_sends_no_job_until_it_rests() {
     }
     assert_eq!(h.state().jobs_sent, sent, "no job while the slider moves");
     h.run_steps(20); // a third of a second at rest, the button still down
-    assert_eq!(h.state().jobs_sent, sent + 1, "one job once the slider rests");
+    assert_eq!(
+        h.state().jobs_sent,
+        sent + 1,
+        "one job once the slider rests"
+    );
     h.drop_at(c + egui::vec2(30.0, 0.0));
     h.run_steps(2);
     assert_eq!(h.state().jobs_sent, sent + 1);
@@ -158,13 +180,19 @@ fn a_result_for_older_settings_does_not_land_while_a_slider_is_held() {
     // A stand-in for the cube thread, so a job can still be running when the slider moves.
     let (job_tx, job_rx) = std::sync::mpsc::channel::<worker::Job>();
     let (out_tx, out_rx) = std::sync::mpsc::channel();
-    let mut h = Harness::builder().with_size(egui::vec2(1280.0, 900.0)).with_step_dt(1.0 / 60.0).build_ui_state(
-        |ui, tab: &mut CubeTab| {
-            tab.drain();
-            egui::Panel::left("column").resizable(false).exact_size(COLUMN_WIDTH).show(ui, |ui| tab.draw_column(ui));
-        },
-        CubeTab::new(job_tx, out_rx),
-    );
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 900.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, tab: &mut CubeTab| {
+                tab.drain();
+                egui::Panel::left("column")
+                    .resizable(false)
+                    .exact_size(COLUMN_WIDTH)
+                    .show(ui, |ui| tab.draw_column(ui));
+            },
+            CubeTab::new(job_tx, out_rx),
+        );
     let ctx = h.ctx.clone();
     h.state_mut().open(p, &ctx);
     for _ in 0..500 {
@@ -176,12 +204,23 @@ fn a_result_for_older_settings_does_not_land_while_a_slider_is_held() {
     }
     h.run_steps(2);
     let running = h.state().jobs_sent;
-    assert!(running > 0 && job_rx.try_iter().count() > 0, "a job is out and has no result yet");
+    assert!(
+        running > 0 && job_rx.try_iter().count() > 0,
+        "a job is out and has no result yet"
+    );
     let out = |id| {
-        let faces = std::array::from_fn(|_| engine::image::Rgba32F::new(4, 4, [0.5; 4]));
-        std::sync::Arc::new(worker::Output { id, n: 4, cube: engine::cube::Cube { size: 4, faces }, preview: None })
+        let faces = std::array::from_fn(|_| texcore::image::Rgba32F::new(4, 4, [0.5; 4]));
+        std::sync::Arc::new(worker::Output {
+            id,
+            n: 4,
+            cube: texcore::cube::Cube { size: 4, faces },
+            preview: None,
+        })
     };
-    let c = h.get_by_role_and_label(Role::Slider, "Brightness").rect().center();
+    let c = h
+        .get_by_role_and_label(Role::Slider, "Brightness")
+        .rect()
+        .center();
     h.hover_at(c);
     h.step();
     h.drag_at(c);
@@ -190,7 +229,10 @@ fn a_result_for_older_settings_does_not_land_while_a_slider_is_held() {
     h.step();
     out_tx.send(out(running)).unwrap();
     h.run_steps(2);
-    assert!(h.state().outputs.is_none(), "showing it would stall the drag for settings already replaced");
+    assert!(
+        h.state().outputs.is_none(),
+        "showing it would stall the drag for settings already replaced"
+    );
     h.drop_at(c + egui::vec2(20.0, 0.0));
     h.run_steps(2);
     let next = h.state().jobs_sent;
@@ -222,7 +264,12 @@ fn a_type_that_does_not_fit_is_refused() {
     let sent = h.state().jobs_sent;
     pick(&mut h, "Horizontal strip (6:1)");
     settle(&mut h);
-    assert_eq!(h.state().status, Some(Err("pano.png is 64x32, which does not fit Horizontal strip (6:1).".into())));
+    assert_eq!(
+        h.state().status,
+        Some(Err(
+            "pano.png is 64x32, which does not fit Horizontal strip (6:1).".into()
+        ))
+    );
     assert_eq!(h.state().jobs_sent, sent);
     h.state_mut().folder = Some(temp("refuse-out"));
     h.run_steps(2);
@@ -251,13 +298,19 @@ fn save_writes_one_marked_strip() {
     open(&mut h, &p);
     h.state_mut().folder = Some(out.clone());
     settle(&mut h);
-    h.get_by_role_and_label(Role::Button, "Save").click_accesskit();
+    h.get_by_role_and_label(Role::Button, "Save")
+        .click_accesskit();
     h.run_steps(2);
     saved(&mut h);
     let bytes = std::fs::read(out.join("pano_e.png")).expect("the output was written");
-    let r = png::Decoder::new(std::io::Cursor::new(&bytes)).read_info().unwrap();
+    let r = png::Decoder::new(std::io::Cursor::new(&bytes))
+        .read_info()
+        .unwrap();
     assert_eq!((r.info().width, r.info().height), (96, 16));
-    assert_eq!((r.info().color_type, r.info().bit_depth), (png::ColorType::Rgb, png::BitDepth::Sixteen));
+    assert_eq!(
+        (r.info().color_type, r.info().bit_depth),
+        (png::ColorType::Rgb, png::BitDepth::Sixteen)
+    );
     assert_eq!(marker::read(&bytes).unwrap().kind, MapKind::Cube);
     match &h.state().status {
         Some(Ok(m)) => assert!(m.starts_with("Saved pano_e.png to "), "{m}"),
@@ -271,7 +324,11 @@ fn advanced(h: &mut Harness<'_, CubeTab>) {
 }
 
 fn value(h: &Harness<'_, CubeTab>, combo: &str) -> String {
-    h.get_by_role_and_label(Role::ComboBox, combo).accesskit_node().value().map(|v| v.to_string()).unwrap_or_default()
+    h.get_by_role_and_label(Role::ComboBox, combo)
+        .accesskit_node()
+        .value()
+        .map(|v| v.to_string())
+        .unwrap_or_default()
 }
 
 fn has(h: &Harness<'_, CubeTab>, role: Role, label: &str) -> bool {
@@ -294,7 +351,10 @@ fn advanced_is_closed_until_clicked() {
     }
     assert_eq!(value(&h, "Side size"), "Auto (16 px)");
     assert_eq!(value(&h, "Ground"), "Keep the source");
-    assert!(h.get_by_role_and_label(Role::Button, "No tint").accesskit_node().is_disabled());
+    assert!(h
+        .get_by_role_and_label(Role::Button, "No tint")
+        .accesskit_node()
+        .is_disabled());
     assert!(!has(&h, Role::ComboBox, "Fix one side"));
     assert!(!has(&h, Role::CheckBox, "Turn bottom cell"));
     assert!(!has(&h, Role::Slider, "Horizon line"));
@@ -309,7 +369,10 @@ fn a_vertical_cross_offers_its_bottom_cell_and_face_fixes() {
     pick(&mut h, "Vertical cross (3:4)");
     settle(&mut h);
     advanced(&mut h);
-    let t = h.get_by_role_and_label(Role::CheckBox, "Turn bottom cell").accesskit_node().toggled();
+    let t = h
+        .get_by_role_and_label(Role::CheckBox, "Turn bottom cell")
+        .accesskit_node()
+        .toggled();
     assert_eq!(t, Some(egui::accesskit::Toggled::True));
     assert_eq!(value(&h, "Fix one side"), "+X east");
     assert_eq!(value(&h, "Turn this face"), "None");
@@ -349,7 +412,11 @@ fn a_new_source_resets_the_advanced_settings() {
     (s.turn, s.mirror, s.face_turn[0]) = (90.0, true, 90);
     settle(&mut h);
     open(&mut h, &b);
-    let want = Settings { source: Some(SourceType::Panorama), softness: 0.0, ..Settings::default() };
+    let want = Settings {
+        source: Some(SourceType::Panorama),
+        softness: 0.0,
+        ..Settings::default()
+    };
     assert_eq!(h.state().settings, want);
 }
 
@@ -362,8 +429,16 @@ fn help_sits_behind_buttons() {
     advanced(&mut h);
     let turn = "Turns the surroundings around the up axis, and positive turns clockwise seen from above; use it to move the sun or a bright window to where the reflection should show it.";
     let ground = "Replaces everything below the horizon line; use it when the bottom of the source shows a tripod, a blank area or the wrong floor.";
-    assert!(has(&h, Role::Button, &texalith::tab::hint_name("Turn", turn)));
-    assert!(has(&h, Role::Button, &texalith::tab::hint_name("Ground", ground)));
+    assert!(has(
+        &h,
+        Role::Button,
+        &texalith::tab::hint_name("Turn", turn)
+    ));
+    assert!(has(
+        &h,
+        Role::Button,
+        &texalith::tab::hint_name("Ground", ground)
+    ));
     assert!(!shown(&h, turn));
 }
 
@@ -375,9 +450,13 @@ fn a_strip_saved_beside_itself_gets_a_1() {
     let mut h = rig();
     open(&mut h, &p);
     assert_eq!(combo(&h), "Horizontal strip (6:1)");
-    assert!(!shown(&h, "The output, sky_e.png, would replace the source, so choose another folder."));
+    assert!(!shown(
+        &h,
+        "The output, sky_e.png, would replace the source, so choose another folder."
+    ));
     assert!(!save_disabled(&h));
-    h.get_by_role_and_label(Role::Button, "Save").click_accesskit();
+    h.get_by_role_and_label(Role::Button, "Save")
+        .click_accesskit();
     h.run_steps(2);
     saved(&mut h);
     let bytes = std::fs::read(d.join("sky_e1.png")).expect("the output was written");
@@ -391,13 +470,19 @@ fn a_value_that_comes_back_after_its_result_was_dropped_is_sent_again() {
     let p = png(&d, "pano.png", 64, 32);
     let (job_tx, job_rx) = std::sync::mpsc::channel::<worker::Job>();
     let (_out_tx, out_rx) = std::sync::mpsc::channel();
-    let mut h = Harness::builder().with_size(egui::vec2(1280.0, 900.0)).with_step_dt(1.0 / 60.0).build_ui_state(
-        |ui, tab: &mut CubeTab| {
-            tab.drain();
-            egui::Panel::left("column").resizable(false).exact_size(COLUMN_WIDTH).show(ui, |ui| tab.draw_column(ui));
-        },
-        CubeTab::new(job_tx, out_rx),
-    );
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 900.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, tab: &mut CubeTab| {
+                tab.drain();
+                egui::Panel::left("column")
+                    .resizable(false)
+                    .exact_size(COLUMN_WIDTH)
+                    .show(ui, |ui| tab.draw_column(ui));
+            },
+            CubeTab::new(job_tx, out_rx),
+        );
     let ctx = h.ctx.clone();
     h.state_mut().open(p, &ctx);
     for _ in 0..500 {
@@ -409,7 +494,10 @@ fn a_value_that_comes_back_after_its_result_was_dropped_is_sent_again() {
     }
     h.run_steps(2);
     let running = h.state().jobs_sent;
-    assert!(running > 0 && job_rx.try_iter().count() > 0, "a job is out and has no result yet");
+    assert!(
+        running > 0 && job_rx.try_iter().count() > 0,
+        "a job is out and has no result yet"
+    );
     // The button is held (on nothing), so a changed value waits and the running job's result is dropped.
     let held = egui::pos2(900.0, 450.0);
     h.drag_at(held);
@@ -420,7 +508,11 @@ fn a_value_that_comes_back_after_its_result_was_dropped_is_sent_again() {
     h.step();
     h.drop_at(held);
     h.run_steps(2);
-    assert_eq!(h.state().jobs_sent, running + 1, "the dropped result's value is sent again");
+    assert_eq!(
+        h.state().jobs_sent,
+        running + 1,
+        "the dropped result's value is sent again"
+    );
 }
 
 #[test]
@@ -455,10 +547,15 @@ fn a_name_open_in_another_tab_is_passed_over() {
     let before = std::fs::read(&other).unwrap();
     h.state_mut().elsewhere = vec![other.clone()];
     h.run_steps(2);
-    h.get_by_role_and_label(Role::Button, "Save").click_accesskit();
+    h.get_by_role_and_label(Role::Button, "Save")
+        .click_accesskit();
     h.run_steps(2);
     saved(&mut h);
-    assert!(d.join("pano_e1.png").is_file(), "status {:?}", h.state().status);
+    assert!(
+        d.join("pano_e1.png").is_file(),
+        "status {:?}",
+        h.state().status
+    );
     assert_eq!(std::fs::read(&other).unwrap(), before);
 }
 
@@ -469,10 +566,15 @@ fn a_lone_picture_with_a_face_tag_keeps_its_whole_name() {
     let mut h = rig();
     open(&mut h, &png(&d, "city_ny.png", 64, 32));
     settle(&mut h);
-    h.get_by_role_and_label(Role::Button, "Save").click_accesskit();
+    h.get_by_role_and_label(Role::Button, "Save")
+        .click_accesskit();
     h.run_steps(2);
     saved(&mut h);
-    assert!(d.join("city_ny_e.png").is_file(), "status {:?}", h.state().status);
+    assert!(
+        d.join("city_ny_e.png").is_file(),
+        "status {:?}",
+        h.state().status
+    );
     assert!(!d.join("city_e.png").exists());
 }
 
@@ -498,10 +600,21 @@ fn a_question_is_not_closed_by_the_arrival_of_a_source_picked_before_it() {
     let path = d.join("taken.png");
     std::fs::write(&path, b"someone else's file").unwrap();
     let (gate, wait) = std::sync::mpsc::channel::<()>();
-    let saving = texalith::save::start(&h.ctx, vec![], Box::new(|w, k| format!("{w} written, {k} kept")), move || {
-        let _ = wait.recv();
-        vec![(MapKind::Cube, texalith::export::Planned { path, bytes: vec![1, 2, 3] })]
-    });
+    let saving = texalith::save::start(
+        &h.ctx,
+        vec![],
+        Box::new(|w, k| format!("{w} written, {k} kept")),
+        move || {
+            let _ = wait.recv();
+            vec![(
+                MapKind::Cube,
+                texalith::export::Planned {
+                    path,
+                    bytes: vec![1, 2, 3],
+                },
+            )]
+        },
+    );
     h.state_mut().saving = Some(saving);
     h.run_steps(2);
     // The pick, then the save's question, then the new source's arrival: all three before the next frame.
@@ -510,7 +623,10 @@ fn a_question_is_not_closed_by_the_arrival_of_a_source_picked_before_it() {
     gate.send(()).unwrap();
     std::thread::sleep(Duration::from_millis(200));
     settle(&mut h);
-    assert!(shown(&h, "Some files will be kept"), "the question is still there to answer");
+    assert!(
+        shown(&h, "Some files will be kept"),
+        "the question is still there to answer"
+    );
 }
 
 #[test]
@@ -540,9 +656,20 @@ fn picking_another_source_closes_the_dialog_and_the_status_line() {
     settle(&mut h);
     let path = d.join("taken.png");
     std::fs::write(&path, b"someone else's file").unwrap();
-    let saving = texalith::save::start(&h.ctx, vec![], Box::new(|w, k| format!("{w} written, {k} kept")), move || {
-        vec![(MapKind::Cube, texalith::export::Planned { path, bytes: vec![1, 2, 3] })]
-    });
+    let saving = texalith::save::start(
+        &h.ctx,
+        vec![],
+        Box::new(|w, k| format!("{w} written, {k} kept")),
+        move || {
+            vec![(
+                MapKind::Cube,
+                texalith::export::Planned {
+                    path,
+                    bytes: vec![1, 2, 3],
+                },
+            )]
+        },
+    );
     h.state_mut().saving = Some(saving);
     saved(&mut h);
     assert!(shown(&h, "Some files will be kept"));
@@ -573,11 +700,17 @@ fn the_save_button_stays_put_whatever_the_line_under_it_says() {
     settle(&mut h);
     let top = |h: &Harness<'_, CubeTab>| h.get_by_role_and_label(Role::Button, "Save").rect().min.y;
     let idle = top(&h);
-    let long = format!("Nothing to save: rock_n1.png in {} already matches", "a very long folder name ".repeat(12));
+    let long = format!(
+        "Nothing to save: rock_n1.png in {} already matches",
+        "a very long folder name ".repeat(12)
+    );
     h.state_mut().status = Some(Ok(long.clone()));
     h.run_steps(2);
     assert_eq!(top(&h), idle, "a long line");
-    assert!(h.query_by_label(&long).is_some(), "the whole line is still there to read");
+    assert!(
+        h.query_by_label(&long).is_some(),
+        "the whole line is still there to read"
+    );
     h.state_mut().status = Some(Err(long));
     h.run_steps(2);
     assert_eq!(top(&h), idle, "a long error");
@@ -586,4 +719,34 @@ fn the_save_button_stays_put_whatever_the_line_under_it_says() {
     h.state_mut().saving = Some(saving);
     h.run_steps(2);
     assert_eq!(top(&h), idle, "while a save runs");
+}
+
+#[test]
+fn dropping_a_file_opens_the_source() {
+    #[derive(Debug)]
+    struct LocalDrop(PathBuf);
+    impl egui::DroppedFile for LocalDrop {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+    let d = temp("drop-cube");
+    let p = png(&d, "pano.png", 64, 32);
+    let mut h = rig();
+    h.input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(LocalDrop(p.clone())));
+    settle(&mut h);
+    let start = std::time::Instant::now();
+    while h.state().opened.is_none() {
+        assert!(
+            start.elapsed().as_secs() < 10,
+            "dropped cube source did not open"
+        );
+        h.step();
+    }
+    assert_eq!(h.state().opened.as_ref().unwrap().sources[0].path, p);
 }

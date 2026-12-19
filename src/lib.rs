@@ -1,10 +1,11 @@
 //! Texalith: a material completer for one texture set. Four tabs (Material, RNM, Cubemap, Roughness) and a 3D preview.
 pub mod app;
 pub mod bundle;
+pub mod cli;
 pub mod cube;
+pub mod export;
 pub mod from_normal;
 pub mod layers;
-pub mod export;
 pub mod marker;
 pub mod preview;
 pub mod preview_maps;
@@ -15,5 +16,4 @@ pub mod rough;
 pub mod save;
 pub mod settle;
 pub mod tab;
-pub mod testmaps;
 pub mod view2d;

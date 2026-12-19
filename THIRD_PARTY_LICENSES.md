@@ -1629,8 +1629,6 @@ Used by (listed under this licence text; the text differs by copyright holder, s
 - log 0.4.34 (https://github.com/rust-lang/log)
 - num-complex 0.4.6 (https://github.com/rust-num/num-complex)
 - num-traits 0.2.19 (https://github.com/rust-num/num-traits)
-- regex-automata 0.4.18 (https://github.com/rust-lang/regex)
-- regex-syntax 0.8.11 (https://github.com/rust-lang/regex)
 
 ```text
 Copyright (c) 2014 The Rust Project Developers
@@ -1807,6 +1805,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by (listed under this licence text; the text differs by copyright holder, so one licence appears in several sections):
 
+- heck 0.5.0 (https://github.com/withoutboats/heck)
 - unicode-segmentation 1.13.3 (https://github.com/unicode-rs/unicode-segmentation)
 - unicode-width 0.2.2 (https://github.com/unicode-rs/unicode-width)
 
@@ -1978,12 +1977,10 @@ DEALINGS IN THE SOFTWARE.
 
 Used by (listed under this licence text; the text differs by copyright holder, so one licence appears in several sections):
 
-- lock_api 0.4.14 (https://github.com/Amanieu/parking_lot)
-- parking_lot 0.12.5 (https://github.com/Amanieu/parking_lot)
-- parking_lot_core 0.9.12 (https://github.com/Amanieu/parking_lot)
+- utf8parse 0.2.2 (https://github.com/alacritty/vte)
 
 ```text
-Copyright (c) 2016 The Rust Project Developers
+Copyright (c) 2016 Joe Wilm
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2015,35 +2012,36 @@ DEALINGS IN THE SOFTWARE.
 
 Used by (listed under this licence text; the text differs by copyright holder, so one licence appears in several sections):
 
-- humantime 2.4.0 (https://github.com/chronotope/humantime)
+- lock_api 0.4.14 (https://github.com/Amanieu/parking_lot)
+- parking_lot 0.12.5 (https://github.com/Amanieu/parking_lot)
+- parking_lot_core 0.9.12 (https://github.com/Amanieu/parking_lot)
 
 ```text
-Copyright (c) 2016 The humantime Developers
+Copyright (c) 2016 The Rust Project Developers
 
-Includes parts of http date with the following copyright:
-Copyright (c) 2016 Pyfisch
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
 
-Includes portions of musl libc with the following copyright:
-Copyright © 2005-2013 Rich Felker
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
 
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ```
 
@@ -2796,11 +2794,18 @@ DEALINGS IN THE SOFTWARE.
 
 Used by (listed under this licence text; the text differs by copyright holder, so one licence appears in several sections):
 
-- serde_spanned 1.1.2 (https://github.com/toml-rs/toml)
-- toml 1.1.8+spec-1.1.0 (https://github.com/toml-rs/toml)
-- toml_datetime 1.1.2+spec-1.1.0 (https://github.com/toml-rs/toml)
-- toml_parser 1.1.5+spec-1.1.0 (https://github.com/toml-rs/toml)
-- toml_writer 1.1.3+spec-1.1.0 (https://github.com/toml-rs/toml)
+- anstream 1.0.1 (https://github.com/rust-cli/anstyle.git)
+- anstyle-parse 1.0.1 (https://github.com/rust-cli/anstyle.git)
+- anstyle-query 1.1.6 (https://github.com/rust-cli/anstyle.git)
+- anstyle-wincon 3.0.12 (https://github.com/rust-cli/anstyle.git)
+- anstyle 1.0.15 (https://github.com/rust-cli/anstyle.git)
+- clap 4.6.7 (https://github.com/clap-rs/clap)
+- clap_builder 4.6.7 (https://github.com/clap-rs/clap)
+- clap_derive 4.6.7 (https://github.com/clap-rs/clap)
+- clap_lex 1.1.2 (https://github.com/clap-rs/clap)
+- colorchoice 1.0.6 (https://github.com/rust-cli/anstyle.git)
+- is_terminal_polyfill 1.70.2 (https://github.com/polyfill-rs/is_terminal_polyfill)
+- once_cell_polyfill 1.70.2 (https://github.com/polyfill-rs/once_cell_polyfill)
 
 ```text
 Copyright (c) Individual contributors
@@ -3948,34 +3953,6 @@ DEALINGS IN THE SOFTWARE.
 
 Used by (listed under this licence text; the text differs by copyright holder, so one licence appears in several sections):
 
-- winnow 1.0.4 (https://github.com/winnow-rs/winnow)
-
-```text
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-```
-
-## MIT License (MIT)
-
-Used by (listed under this licence text; the text differs by copyright holder, so one licence appears in several sections):
-
 - tracing-core 0.1.36 (https://github.com/tokio-rs/tracing)
 
 ```text
@@ -4038,11 +4015,8 @@ SOFTWARE.
 
 Used by (listed under this licence text; the text differs by copyright holder, so one licence appears in several sections):
 
-- aho-corasick 1.1.5 (https://github.com/BurntSushi/aho-corasick)
 - byteorder-lite 0.1.0 (https://github.com/image-rs/byteorder-lite)
-- globset 0.4.20 (https://github.com/BurntSushi/ripgrep/tree/master/crates/globset)
 - memchr 2.8.3 (https://github.com/BurntSushi/memchr)
-- walkdir 2.5.0 (https://github.com/BurntSushi/walkdir)
 
 ```text
 The MIT License (MIT)
@@ -4066,6 +4040,39 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+```
+
+## MIT License (MIT)
+
+Used by (listed under this licence text; the text differs by copyright holder, so one licence appears in several sections):
+
+- strsim 0.11.1 (https://github.com/rapidfuzz/strsim-rs)
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2015 Danny Guo
+Copyright (c) 2016 Titus Wormer <tituswormer@gmail.com>
+Copyright (c) 2018 Akash Kurdekar
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ```
 
@@ -4127,69 +4134,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-```
-
-## MIT License (MIT)
-
-Used by (listed under this licence text; the text differs by copyright holder, so one licence appears in several sections):
-
-- same-file 1.0.6 (https://github.com/BurntSushi/same-file)
-- winapi-util 0.1.11 (https://github.com/BurntSushi/winapi-util)
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2017 Andrew Gallant
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
-```
-
-## MIT License (MIT)
-
-Used by (listed under this licence text; the text differs by copyright holder, so one licence appears in several sections):
-
-- bstr 1.13.1 (https://github.com/BurntSushi/bstr)
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2018-2019 Andrew Gallant
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 
 ```
 

@@ -122,7 +122,11 @@ impl SourceType {
     pub fn has_cells(self) -> bool {
         matches!(
             self,
-            SourceType::HCross | SourceType::VCross | SourceType::HStrip | SourceType::VStrip | SourceType::Faces
+            SourceType::HCross
+                | SourceType::VCross
+                | SourceType::HStrip
+                | SourceType::VStrip
+                | SourceType::Faces
         )
     }
 
@@ -159,10 +163,19 @@ mod tests {
         assert_eq!(s.face_turn, [0; 6]);
         assert_eq!(s.face_flip, [Flip::None; 6]);
         assert!(s.turn_bottom);
-        let cells: Vec<_> = SourceType::ALL.into_iter().filter(|t| t.has_cells()).collect();
+        let cells: Vec<_> = SourceType::ALL
+            .into_iter()
+            .filter(|t| t.has_cells())
+            .collect();
         assert_eq!(
             cells,
-            [SourceType::HCross, SourceType::VCross, SourceType::HStrip, SourceType::VStrip, SourceType::Faces]
+            [
+                SourceType::HCross,
+                SourceType::VCross,
+                SourceType::HStrip,
+                SourceType::VStrip,
+                SourceType::Faces
+            ]
         );
     }
 }

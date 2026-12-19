@@ -1,5 +1,5 @@
 //! Height, curvature and AO from a normal map. The core of Tessalith's `engine::from_normal`
-//! (`crates/engine/src/from_normal/`, commit 36384560, GPL-3.0), which Tessalith 3.0 removes, plus two changes from
+//! (`crates/engine/src/from_normal/`, commit 36384560, GPL-3.0), which Tessalith removed after 2.1, plus two changes from
 //! spike 4: the Nyquist denominator fix (`solve.rs`, `spectrum_with`) and the AO tangent plane from the height's own
 //! slopes (`ao.rs`, `march`).
 //! shortcut: the core only. `generate`'s sizing, power-of-two resizing, height mapping, resampling, tiling detection
@@ -14,12 +14,15 @@ pub mod master;
 pub mod open;
 pub mod settings;
 pub mod solve;
-pub mod worker;
 #[cfg(test)]
 mod spike4;
+pub mod worker;
 
+#[cfg(test)]
 pub use ao::march;
-pub use solve::{curvature, fit, solve};
+#[cfg(test)]
+pub use solve::curvature;
+pub use solve::{fit, solve};
 
 /// Image-space slopes (rows down), de-tilted: `p` and `q` have zero mean, and `tilt` is the mean `(p̄, q̄)` removed.
 #[derive(Clone, Debug)]
@@ -93,9 +96,12 @@ pub const MAX_SIZE: u32 = 4096;
 /// The offered output sizes: powers of two from 256 up to the source's power-of-two longer side and `MAX_SIZE`, or
 /// that side alone when it is smaller than 256.
 pub fn sizes(source: (u32, u32)) -> Vec<u32> {
-    let (w, h) = engine::resize::pot_dims(source);
+    let (w, h) = texcore::image::pot_dims(source);
     let longer = w.max(h);
-    let v: Vec<u32> = [256, 512, 1024, 2048, MAX_SIZE].into_iter().filter(|&s| s <= longer).collect();
+    let v: Vec<u32> = [256, 512, 1024, 2048, MAX_SIZE]
+        .into_iter()
+        .filter(|&s| s <= longer)
+        .collect();
     if v.is_empty() {
         vec![longer.min(MAX_SIZE)]
     } else {
@@ -105,7 +111,7 @@ pub fn sizes(source: (u32, u32)) -> Vec<u32> {
 
 /// The source's power-of-two aspect with `long` on its longer side; each side at least 1.
 pub fn dims(source: (u32, u32), long: u32) -> (u32, u32) {
-    let (w, h) = engine::resize::pot_dims(source);
+    let (w, h) = texcore::image::pot_dims(source);
     let l = u64::from(w.max(h));
     let side = |s: u32| ((u64::from(s) * u64::from(long) / l) as u32).max(1);
     (side(w), side(h))
@@ -139,7 +145,7 @@ mod tests {
     use super::solve::tests::{bump, lcg, torus, Directx};
     use super::solve::{curvature_with, solve_with};
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicU32};
+    use std::sync::atomic::AtomicBool;
 
     /// The torus plus noise up to Nyquist, so the unfixed and fixed solves differ.
     fn noisy(w: usize, h: usize) -> super::solve::tests::Rgba32F {
@@ -152,36 +158,38 @@ mod tests {
         n
     }
 
+    /// What Tessalith 2.1's engine gave for this test's job, recorded by this test when Texalith still built against
+    /// 2.1 (tests/data/tessalith-2.1/README.md). `len` is the count of floats.
+    fn recorded(name: &str, len: usize) -> Vec<f32> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/tessalith-2.1")
+            .join(name);
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert_eq!(bytes.len(), len * 4, "{name} has the wrong length");
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(f32::from_le_bytes)
+            .collect()
+    }
+
+    /// Every fourth texel of every fourth row: what the recorded files hold of a 256 x 256 map.
+    fn grid(px: &[f32], w: usize) -> Vec<f32> {
+        px.chunks(w)
+            .step_by(4)
+            .flat_map(|row| row.iter().step_by(4).copied())
+            .collect()
+    }
+
+    /// The engine side is recorded (tests/data/tessalith-2.1): Tessalith removed its solver after 2.1.
     #[test]
     fn the_port_matches_tessalith_before_the_fix_and_the_march_change() {
         let (w, h) = (256, 256);
         let n = noisy(w, h);
-        let input = engine::image::Rgba32F {
-            width: w as u32,
-            height: h as u32,
-            px: n.px.clone(),
-        };
         for wrap in [true, false] {
-            let o = engine::from_normal::Opts {
-                size: 256,
-                tiling: if wrap {
-                    engine::from_normal::Tiling::Wrap
-                } else {
-                    engine::from_normal::Tiling::Mirror
-                },
-                relief: 0.3,
-                green: Some(engine::config::GreenConvention::Directx),
-                height: None,
-                ao: Some(engine::from_normal::AoOpts::default()),
-                curvature: true,
-            };
-            let e = engine::from_normal::generate(
-                &input,
-                &o,
-                &AtomicU32::new(0),
-                &AtomicBool::new(false),
-            )
-            .expect("engine generates");
+            let tag = if wrap { "wrap" } else { "mirror" };
             let s = super::solve::tests::slopes(&n, Directx);
             let max_diff = |a: &[f32], b: &[f32]| {
                 a.iter()
@@ -198,11 +206,14 @@ mod tests {
                 BIAS,
                 0.0,
             );
-            let d = max_diff(&ao, &e.ao.unwrap().px);
+            let d = max_diff(
+                &grid(&ao, w),
+                &recorded(&format!("from_normal_{tag}_ao.f32"), 64 * 64),
+            );
             assert!(d < 1e-6, "wrap {wrap}: AO differs by {d}");
             let d = max_diff(
-                &curvature_with(&s, wrap, 0.3, false),
-                &e.curvature.unwrap().px,
+                &grid(&curvature_with(&s, wrap, 0.3, false), w),
+                &recorded(&format!("from_normal_{tag}_curvature.f32"), 64 * 64),
             );
             assert!(d < 1e-6, "wrap {wrap}: curvature differs by {d}");
         }
@@ -229,7 +240,7 @@ mod tests {
 
     #[test]
     fn sizes_are_powers_of_two_up_to_the_source_and_4096() {
-        assert_eq!(engine::resize::pot_dims((1000, 700)).0, 1024);
+        assert_eq!(texcore::image::pot_dims((1000, 700)).0, 1024);
         assert_eq!(sizes((1000, 700)), vec![256, 512, 1024]);
         assert_eq!(sizes((8192, 8192)), vec![256, 512, 1024, 2048, 4096]);
         assert_eq!(sizes((8, 8)), vec![8]);
@@ -238,7 +249,7 @@ mod tests {
 
     #[test]
     fn dims_keep_the_power_of_two_aspect() {
-        let pot = engine::resize::pot_dims((1000, 700));
+        let pot = texcore::image::pot_dims((1000, 700));
         assert_eq!(dims((1000, 700), 1024), pot);
         assert_eq!(dims((2048, 512), 256), (256, 64));
         assert_eq!(dims((4096, 1), 256), (256, 1));

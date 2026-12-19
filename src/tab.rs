@@ -13,7 +13,7 @@ use eframe::egui;
 use egui::collapsing_header::{paint_default_icon, CollapsingState};
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
@@ -21,10 +21,13 @@ use std::sync::Arc;
 /// The column's width in points.
 pub const COLUMN_WIDTH: f32 = 340.0;
 pub const OPEN_LABEL: &str = "Open a normal or height map…";
-pub(crate) const EXTENSIONS: [&str; 12] = ["png", "tga", "tif", "tiff", "bmp", "jpg", "jpeg", "webp", "exr", "hdr", "psd", "dds"];
+pub(crate) const EXTENSIONS: [&str; 12] = [
+    "png", "tga", "tif", "tiff", "bmp", "jpg", "jpeg", "webp", "exr", "hdr", "psd", "dds",
+];
 
 // Purpose sentences, one per output tick (plan 2, Global Constraints).
-const PURPOSE_HEIGHT: &str = "The true heights, lowest black and highest white; the source for normals and other tools.";
+const PURPOSE_HEIGHT: &str =
+    "The true heights, lowest black and highest white; the source for normals and other tools.";
 const PURPOSE_PARALLAX: &str = "A display map for parallax shaders, made from Height data.";
 const PURPOSE_NORMAL: &str = "A normal map made from this height.";
 const PURPOSE_AO: &str = "Soft shadow that gathers in crevices; white is open.";
@@ -48,10 +51,15 @@ const HELP_CONTRAST: &str = "Makes edges and creases stand out from the grey; ra
 const HELP_CREVICE: &str = "Sets the widest crack that goes dark; raise it if grooves stay too light, and lower it if it starts to look like broad AO.";
 // Advanced controls have no spec sentence; these follow the same pattern.
 const HELP_SMOOTH: &str = "Softens hard steps before the map is made; raise it if parallax shows stair steps at sharp edges.";
-const HELP_INVERT: &str = "Swaps high and low; use it only if the target shader reads the map the other way up.";
+const HELP_INVERT: &str =
+    "Swaps high and low; use it only if the target shader reads the map the other way up.";
 pub(crate) const HELP_GREEN_IN: &str = "Says which way the source's green points; leave it on Guess unless the guess is marked undetermined or bumps look like dents.";
-pub(crate) const SEAM_HINT: &str = "These edges may not join; choose Does not repeat if this is a crop or single photo.";
-const AO_LINES: [&str; 2] = ["Estimated from the normal, not baked from a mesh.", "If you have a real height, load it."];
+pub(crate) const SEAM_HINT: &str =
+    "These edges may not join; choose Does not repeat if this is a crop or single photo.";
+const AO_LINES: [&str; 2] = [
+    "Estimated from the normal, not baked from a mesh.",
+    "If you have a real height, load it.",
+];
 const NOT_SAVED: &str = "Height data is still made for the Parallax map, but it will not be saved.";
 
 pub struct Tab {
@@ -102,7 +110,11 @@ pub(crate) struct Row<'a> {
 impl Row<'_> {
     fn shown(&self, v: f32) -> String {
         let s = format!("{:.*}", self.decimals, v * self.scale);
-        let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
+        let s = if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            s
+        };
         format!("{s}{}", self.suffix)
     }
 }
@@ -120,9 +132,13 @@ pub fn hint_name(what: &str, text: &str) -> String {
 
 /// A "?" button beside the option `what`; its help sentence shows on hover.
 pub(crate) fn hint(ui: &mut egui::Ui, what: &str, text: &str) {
-    let b = ui.add(egui::Button::new("?").min_size(egui::vec2(20.0, 20.0))).on_hover_text(text);
+    let b = ui
+        .add(egui::Button::new("?").min_size(egui::vec2(20.0, 20.0)))
+        .on_hover_text(text);
     // After `add`: widget_info replaces the label egui set.
-    b.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hint_name(what, text)));
+    b.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hint_name(what, text))
+    });
 }
 
 /// A wrapped, faint line that is guidance and not an option's help.
@@ -178,13 +194,16 @@ pub(crate) fn slider_row_named(ui: &mut egui::Ui, r: &Row, v: &mut f32, named: &
         hint(ui, named, r.help);
     });
     let mut shown = *v * r.scale;
-    let reset_name = format!("Reset {} to {}", named, r.shown(r.default));
     let (s, reset) = ui
         .horizontal(|ui| {
             // Room for the widest value text, its box and the reset button, so a long suffix stays in the column.
             let widest = format!("{:.*}{}", r.decimals, *r.range.end() * r.scale, r.suffix);
             let font = egui::TextStyle::Body.resolve(ui.style());
-            let text = ui.painter().layout_no_wrap(widest, font, egui::Color32::PLACEHOLDER).size().x;
+            let text = ui
+                .painter()
+                .layout_no_wrap(widest, font, egui::Color32::PLACEHOLDER)
+                .size()
+                .x;
             ui.spacing_mut().slider_width = (ui.available_width() - text - 60.0).max(60.0);
             let range = *r.range.start() * r.scale..=*r.range.end() * r.scale;
             let s = ui.add(
@@ -197,8 +216,16 @@ pub(crate) fn slider_row_named(ui: &mut egui::Ui, r: &Row, v: &mut f32, named: &
                     .clamping(egui::SliderClamping::Edits),
             );
             s.widget_info(|| egui::WidgetInfo::slider(true, f64::from(shown), named));
-            let b = ui.small_button("↺").on_hover_text(&reset_name);
-            b.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &reset_name));
+            let b = ui.small_button("↺").on_hover_ui(|ui| {
+                ui.label(format!("Reset {} to {}", named, r.shown(r.default)));
+            });
+            b.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Button,
+                    true,
+                    format!("Reset {} to {}", named, r.shown(r.default)),
+                )
+            });
             (s, b.clicked())
         })
         .inner;
@@ -208,7 +235,10 @@ pub(crate) fn slider_row_named(ui: &mut egui::Ui, r: &Row, v: &mut f32, named: &
     if reset {
         *v = r.default;
     }
-    Moved { dragging: s.dragged(), reset }
+    Moved {
+        dragging: s.dragged(),
+        reset,
+    }
 }
 
 /// "Save to", the folder's last part (full path on hover) and Change….
@@ -217,8 +247,11 @@ pub(crate) fn folder_row(ui: &mut egui::Ui, folder: &mut Option<PathBuf>) {
     ui.horizontal(|ui| {
         match folder {
             Some(f) => {
-                let tail = f.file_name().map_or(f.display().to_string(), |n| format!("…\\{}", n.to_string_lossy()));
-                ui.add(egui::Label::new(tail).truncate()).on_hover_text(f.display().to_string());
+                let tail = f.file_name().map_or(f.display().to_string(), |n| {
+                    format!("…\\{}", n.to_string_lossy())
+                });
+                ui.add(egui::Label::new(tail).truncate())
+                    .on_hover_text(f.display().to_string());
             }
             None => {
                 ui.weak("No folder yet");
@@ -240,7 +273,9 @@ fn purpose(k: MapKind) -> &'static str {
         MapKind::Ao => PURPOSE_AO,
         MapKind::Curvature => PURPOSE_CURVATURE,
         MapKind::Cavity => PURPOSE_CAVITY,
-        MapKind::Rnm | MapKind::Cube | MapKind::Roughness => unreachable!("RNM, Cube and Roughness are not From normal outputs"),
+        MapKind::Rnm | MapKind::Cube | MapKind::Roughness => {
+            unreachable!("RNM, Cube and Roughness are not From normal outputs")
+        }
     }
 }
 
@@ -253,16 +288,27 @@ fn thumb_box(ui: &mut egui::Ui, name: &str, tex: Option<&egui::TextureHandle>) {
     match tex {
         Some(t) => {
             let size = t.size_vec2();
-            let fit = egui::Rect::from_center_size(rect.center(), size * (THUMB / size.max_elem().max(1.0)));
+            let fit = egui::Rect::from_center_size(
+                rect.center(),
+                size * (THUMB / size.max_elem().max(1.0)),
+            );
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             ui.painter().image(t.id(), fit, uv, egui::Color32::WHITE);
         }
         None => {
             let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
-            ui.painter().rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
+            ui.painter()
+                .rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
         }
     }
-    let label = format!("{name} {}", if tex.is_some() { "thumbnail" } else { "not made" });
+    let label = format!(
+        "{name} {}",
+        if tex.is_some() {
+            "thumbnail"
+        } else {
+            "not made"
+        }
+    );
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, &label));
 }
 
@@ -299,6 +345,7 @@ impl Tab {
         self.settings = Some(Settings::for_source(&o.kind, (o.img.width, o.img.height)));
         self.folder = o.path.parent().map(PathBuf::from);
         self.outputs = None;
+        self.compare = false;
         self.compare_tex = None;
         self.thumbs = None;
         // A running save is left to finish: it reports, or asks, when it is done, and Save stays off until then.
@@ -308,7 +355,9 @@ impl Tab {
 
     /// Sends the current settings as a new job and cancels the one before it.
     pub fn submit(&mut self, draft: bool) {
-        let (Some(o), Some(s)) = (&self.opened, &self.settings) else { return };
+        let (Some(o), Some(s)) = (&self.opened, &self.settings) else {
+            return;
+        };
         if let Some(c) = &self.cancel {
             c.store(true, Ordering::Relaxed);
         }
@@ -321,7 +370,7 @@ impl Tab {
             kind: Settings::job_kind(&o.kind),
             settings: s.clone(),
             draft,
-            compare: self.compare,
+            compare: self.compare && o.kind == Kind::Normal,
             cancel: cancel.clone(),
             progress: progress.clone(),
         };
@@ -373,7 +422,7 @@ impl Tab {
         let ctx = ctx.clone();
         let file = path.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(open(&path));
+            let _ = tx.send(crate::layers::guarded(&path, || open(&path)));
             ctx.request_repaint();
         });
         self.opening = Some((file, rx));
@@ -391,14 +440,19 @@ impl Tab {
                 self.status = Some(Err(e));
             }
             Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => self.opening = None,
+            Err(TryRecvError::Disconnected) => {
+                self.opening = None;
+                self.status = Some(Err("Could not read the file: the reader stopped.".into()));
+            }
         }
     }
 
     pub fn draw_column(&mut self, ui: &mut egui::Ui) {
         self.poll_open();
         save::poll(&mut self.saving, &mut self.review, &mut self.status);
-        let dropped = ui.ctx().input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
+        let dropped = ui
+            .ctx()
+            .input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(p) = dropped {
             self.start_open(p, ui.ctx());
         }
@@ -412,24 +466,36 @@ impl Tab {
         });
         // The default floating bar is invisible at rest; a thin one shows there is more below (egui-ui-rules 3.2).
         ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
-        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-            ui.add_space(8.0);
-            ui.heading("Material");
-            self.source_rows(ui);
-            if self.settings.is_some() {
-                self.shared_rows(ui);
-                self.section(ui, MapKind::Parallax, Tab::parallax_always, Tab::parallax_rows);
-                if self.opened.as_ref().is_some_and(|o| o.kind != Kind::Normal) {
-                    self.section(ui, MapKind::Normal, Tab::normal_always, Tab::normal_rows);
+        egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(8.0);
+                ui.heading("Material");
+                self.source_rows(ui);
+                if self.settings.is_some() {
+                    self.shared_rows(ui);
+                    self.section(
+                        ui,
+                        MapKind::Parallax,
+                        Tab::parallax_always,
+                        Tab::parallax_rows,
+                    );
+                    if self.opened.as_ref().is_some_and(|o| o.kind != Kind::Normal) {
+                        self.section(ui, MapKind::Normal, Tab::normal_always, Tab::normal_rows);
+                    }
+                    self.section(ui, MapKind::Ao, Tab::ao_always, Tab::ao_rows);
+                    self.section(ui, MapKind::Curvature, |_, _| {}, Tab::curvature_rows);
+                    self.section(ui, MapKind::Cavity, |_, _| {}, Tab::cavity_rows);
+                    // Last: few people save it.
+                    self.section(
+                        ui,
+                        MapKind::HeightData,
+                        Tab::height_always,
+                        Tab::height_rows,
+                    );
                 }
-                self.section(ui, MapKind::Ao, Tab::ao_always, Tab::ao_rows);
-                self.section(ui, MapKind::Curvature, |_, _| {}, Tab::curvature_rows);
-                self.section(ui, MapKind::Cavity, |_, _| {}, Tab::cavity_rows);
-                // Last: few people save it.
-                self.section(ui, MapKind::HeightData, Tab::height_always, Tab::height_rows);
-            }
-            ui.add_space(8.0);
-        });
+                ui.add_space(8.0);
+            });
         self.review_dialog(ui.ctx());
         let pending = self.settings != self.sent;
         if settle::due(ui, &mut self.settle, pending, &self.settings) {
@@ -457,7 +523,10 @@ impl Tab {
     fn source_rows(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         if ui.button(OPEN_LABEL).clicked() {
-            if let Some(p) = rfd::FileDialog::new().add_filter("Images", &EXTENSIONS).pick_file() {
+            if let Some(p) = rfd::FileDialog::new()
+                .add_filter("Images", &EXTENSIONS)
+                .pick_file()
+            {
                 self.start_open(p, ui.ctx());
             }
         }
@@ -476,7 +545,10 @@ impl Tab {
                 _ => "Height map",
             };
             ui.label(format!("{kind}, {} × {}", o.img.width, o.img.height));
-            if o.marker.as_ref().is_some_and(|m| m.kind == crate::marker::MapKind::Rnm) {
+            if o.marker
+                .as_ref()
+                .is_some_and(|m| m.kind == crate::marker::MapKind::Rnm)
+            {
                 warn(ui, "This normal was blended by RNM, so its height comes out less exact; open the base normal instead if you have it.");
             }
         } else {
@@ -485,7 +557,11 @@ impl Tab {
     }
 
     fn shared_rows(&mut self, ui: &mut egui::Ui) {
-        let sizes = self.opened.as_ref().map(|o| o.sizes.clone()).unwrap_or_default();
+        let sizes = self
+            .opened
+            .as_ref()
+            .map(|o| o.sizes.clone())
+            .unwrap_or_default();
         let s = self.settings.as_mut().expect("checked");
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -498,13 +574,21 @@ impl Tab {
                 });
             hint(ui, "Output size", HELP_SIZE);
         });
-        let edges = |e: Edges| if e == Edges::Repeats { "Repeats" } else { "Does not repeat" };
+        let edges = |e: Edges| {
+            if e == Edges::Repeats {
+                "Repeats"
+            } else {
+                "Does not repeat"
+            }
+        };
         ui.horizontal(|ui| {
-            egui::ComboBox::from_label("Edges").selected_text(edges(s.master.edges)).show_ui(ui, |ui| {
-                for e in [Edges::Repeats, Edges::DoesNotRepeat] {
-                    ui.selectable_value(&mut s.master.edges, e, edges(e));
-                }
-            });
+            egui::ComboBox::from_label("Edges")
+                .selected_text(edges(s.master.edges))
+                .show_ui(ui, |ui| {
+                    for e in [Edges::Repeats, Edges::DoesNotRepeat] {
+                        ui.selectable_value(&mut s.master.edges, e, edges(e));
+                    }
+                });
             hint(ui, "Edges", HELP_EDGES);
         });
         let Some(out) = &self.outputs else { return };
@@ -513,14 +597,21 @@ impl Tab {
             warn(ui, SEAM_HINT);
         }
         if let (Some(mean), Some(p95)) = (r.fit_mean_deg, r.fit_p95_deg) {
-            let green = if r.green == Green::Opengl { "OpenGL" } else { "DirectX" };
+            let green = if r.green == Green::Opengl {
+                "OpenGL"
+            } else {
+                "DirectX"
+            };
             let how = match (r.green_guessed, r.green_sure) {
                 (false, _) => format!("Green: {green}"),
                 (true, true) => format!("Green: {green} (guessed)"),
                 (true, false) => format!("Green: undetermined, using {green}"),
             };
             line(ui, &how);
-            line(ui, &format!("Rebuilds the normal to within {mean:.1}° (95 % within {p95:.1}°)"));
+            line(
+                ui,
+                &format!("Rebuilds the normal to within {mean:.1}° (95 % within {p95:.1}°)"),
+            );
         }
     }
 
@@ -533,7 +624,14 @@ impl Tab {
                 .into_iter()
                 .filter_map(|k| {
                     let name = format!("thumb-{}", view2d::name(k));
-                    Some((k, ctx.load_texture(name, view2d::thumb(out, k)?, egui::TextureOptions::LINEAR)))
+                    Some((
+                        k,
+                        ctx.load_texture(
+                            name,
+                            view2d::thumb(out, k)?,
+                            egui::TextureOptions::LINEAR,
+                        ),
+                    ))
                 })
                 .collect();
             self.thumbs = Some((out.id, made));
@@ -543,7 +641,13 @@ impl Tab {
 
     /// One output's section: a rule, the header (collapse toggle, thumbnail, tick, help), then `always` (warnings and
     /// progress, drawn open or closed), then `body` when open.
-    fn section(&mut self, ui: &mut egui::Ui, kind: MapKind, always: fn(&mut Tab, &mut egui::Ui), body: fn(&mut Tab, &mut egui::Ui)) {
+    fn section(
+        &mut self,
+        ui: &mut egui::Ui,
+        kind: MapKind,
+        always: fn(&mut Tab, &mut egui::Ui),
+        body: fn(&mut Tab, &mut egui::Ui),
+    ) {
         let name = view2d::name(kind);
         let thumb = self.thumb(ui.ctx(), kind);
         let tick = self.settings.as_mut().expect("checked").ticks.get_mut(kind);
@@ -567,7 +671,10 @@ impl Tab {
             state.set_open(true);
         }
         // The arrow has no accessible name of its own.
-        let label = format!("{} {name} settings", if state.is_open() { "Hide" } else { "Show" });
+        let label = format!(
+            "{} {name} settings",
+            if state.is_open() { "Hide" } else { "Show" }
+        );
         toggle.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
         always(self, ui);
         state.show_body_indented(&toggle, ui, |ui| {
@@ -579,8 +686,14 @@ impl Tab {
                     && !self.running
                     && self.folder.is_some()
                     && self.saving.is_none()
-                    && self.outputs.as_ref().is_some_and(|o| !o.draft && view2d::made(o, kind));
-                if ui.add_enabled(ready, egui::Button::new(format!("Save {name}"))).clicked() {
+                    && self
+                        .outputs
+                        .as_ref()
+                        .is_some_and(|o| !o.draft && view2d::made(o, kind));
+                if ui
+                    .add_enabled(ready, egui::Button::new(format!("Save {name}")))
+                    .clicked()
+                {
                     self.save(Some(kind), ui.ctx());
                 }
             } else {
@@ -617,22 +730,35 @@ impl Tab {
             self.dragging |= m.dragging;
             ui.horizontal(|ui| {
                 ui.small("Keep large forms");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.small("Fine surface detail"));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.small("Fine surface detail")
+                });
             });
-            line(ui, &match fade_pct(s.master.flatten) {
-                Some(p) => format!("Fades shapes wider than {p:.0} % of the width"),
-                None => "Keeps every shape".into(),
-            });
+            line(
+                ui,
+                &match fade_pct(s.master.flatten) {
+                    Some(p) => format!("Fades shapes wider than {p:.0} % of the width"),
+                    None => "Keeps every shape".into(),
+                },
+            );
             // Wrapped: the second copy's longer names do not fit one row.
             ui.horizontal_wrapped(|ui| {
-                egui::ComboBox::from_label(format!("Material{suffix}")).selected_text("Choose…").show_ui(ui, |ui| {
-                    for (name, v) in PRESETS {
-                        if ui.selectable_label(false, format!("{name} ({v})")).clicked() {
-                            s.master.flatten = v;
+                egui::ComboBox::from_label(format!("Material{suffix}"))
+                    .selected_text("Choose…")
+                    .show_ui(ui, |ui| {
+                        for (name, v) in PRESETS {
+                            if ui
+                                .selectable_label(false, format!("{name} ({v})"))
+                                .clicked()
+                            {
+                                s.master.flatten = v;
+                            }
                         }
-                    }
-                });
-                if ui.selectable_label(self.compare, format!("Compare{suffix}")).clicked() {
+                    });
+                if ui
+                    .selectable_label(self.compare, format!("Compare{suffix}"))
+                    .clicked()
+                {
                     self.compare = !self.compare;
                     self.sent = None; // the job must carry the new Compare state
                 }
@@ -653,36 +779,56 @@ impl Tab {
         let s = self.settings.as_mut().expect("checked");
         if let Some(out) = &out {
             let pct = out.height.1 / f64::from(out.size.0.max(1)) * 100.0;
-            line(ui, &format!("Black to white spans {:.1} texels ({pct:.1} % of width)", out.height.1));
+            line(
+                ui,
+                &format!(
+                    "Black to white spans {:.1} texels ({pct:.1} % of width)",
+                    out.height.1
+                ),
+            );
         }
         if from_normal {
-            egui::CollapsingHeader::new("Height advanced").id_salt("height-advanced").show(ui, |ui| {
-                let name = |g: Option<Green>| match g {
-                    None => "Guess",
-                    Some(Green::Directx) => "DirectX",
-                    Some(Green::Opengl) => "OpenGL",
-                };
-                ui.horizontal(|ui| {
-                    egui::ComboBox::from_label("Source green").selected_text(name(s.master.green)).show_ui(ui, |ui| {
-                        for g in [None, Some(Green::Directx), Some(Green::Opengl)] {
-                            ui.selectable_value(&mut s.master.green, g, name(g));
-                        }
+            egui::CollapsingHeader::new("Height advanced")
+                .id_salt("height-advanced")
+                .show(ui, |ui| {
+                    let name = |g: Option<Green>| match g {
+                        None => "Guess",
+                        Some(Green::Directx) => "DirectX",
+                        Some(Green::Opengl) => "OpenGL",
+                    };
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_label("Source green")
+                            .selected_text(name(s.master.green))
+                            .show_ui(ui, |ui| {
+                                for g in [None, Some(Green::Directx), Some(Green::Opengl)] {
+                                    ui.selectable_value(&mut s.master.green, g, name(g));
+                                }
+                            });
+                        hint(ui, "Source green", HELP_GREEN_IN);
                     });
-                    hint(ui, "Source green", HELP_GREEN_IN);
                 });
-            });
         }
     }
 
     fn compare_strip(&mut self, ui: &mut egui::Ui, suffix: &str) {
-        let Some(out) = self.outputs.clone() else { return };
+        let Some(out) = self.outputs.clone() else {
+            return;
+        };
         let Some(three) = &out.compare else {
             ui.small("Compare appears with the next result.");
             return;
         };
-        if self.compare_tex.as_ref().is_none_or(|(id, _)| *id != out.id) {
+        if self
+            .compare_tex
+            .as_ref()
+            .is_none_or(|(id, _)| *id != out.id)
+        {
             let t = |i: usize| {
-                ui.ctx().load_texture(format!("compare-{i}"), view2d::gray_image(&three[i]), egui::TextureOptions::LINEAR)
+                ui.ctx().load_texture(
+                    format!("compare-{i}"),
+                    view2d::gray_image(&three[i]),
+                    egui::TextureOptions::LINEAR,
+                )
             };
             self.compare_tex = Some((out.id, [t(0), t(1), t(2)]));
         }
@@ -690,12 +836,18 @@ impl Tab {
         let s = self.settings.as_mut().expect("checked");
         let current = s.master.flatten;
         ui.horizontal(|ui| {
-            for (i, (label, v)) in [("0", 0.0), ("Current", current), ("1", 1.0)].into_iter().enumerate() {
+            for (i, (label, v)) in [("0", 0.0), ("Current", current), ("1", 1.0)]
+                .into_iter()
+                .enumerate()
+            {
                 ui.vertical(|ui| {
-                    let img = egui::Image::new((tex[i].id(), egui::vec2(90.0, 90.0))).sense(egui::Sense::click());
+                    let img = egui::Image::new((tex[i].id(), egui::vec2(90.0, 90.0)))
+                        .sense(egui::Sense::click());
                     let r = ui.add(img);
                     let name = format!("Use Flatten {label}{suffix}");
-                    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name)
+                    });
                     if r.clicked() {
                         s.master.flatten = v;
                     }
@@ -713,7 +865,13 @@ impl Tab {
         // Outside Parallax advanced, where the plain readout is, so few levels are seen with it closed.
         if let Some((_, r)) = self.outputs.as_ref().and_then(|o| o.parallax.as_ref()) {
             if r.levels_used < 60 {
-                warn(ui, &format!("Only {} of 256 grey levels are used; raise Depth.", r.levels_used));
+                warn(
+                    ui,
+                    &format!(
+                        "Only {} of 256 grey levels are used; raise Depth.",
+                        r.levels_used
+                    ),
+                );
             }
         }
     }
@@ -741,7 +899,15 @@ impl Tab {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label("Flat level");
-            hint(ui, "Flat level", if p.flat == FlatLevel::White { HELP_WHITE } else { HELP_MID_GREY });
+            hint(
+                ui,
+                "Flat level",
+                if p.flat == FlatLevel::White {
+                    HELP_WHITE
+                } else {
+                    HELP_MID_GREY
+                },
+            );
         });
         ui.horizontal(|ui| {
             ui.radio_value(&mut p.flat, FlatLevel::MidGrey, "Mid-grey");
@@ -751,33 +917,42 @@ impl Tab {
             self.flatten_rows(ui, " (shared with Height)");
         }
         let p = &mut self.settings.as_mut().expect("checked").parallax;
-        egui::CollapsingHeader::new("Parallax advanced").id_salt("parallax-advanced").show(ui, |ui| {
-            let row = Row {
-                name: "Smooth sharp steps",
-                range: 0.0..=8.0,
-                default: 0.0,
-                help: HELP_SMOOTH,
-                scale: 1.0,
-                suffix: " texels",
-                decimals: 1,
-                log: false,
-            };
-            slider_row(ui, &row, &mut p.smooth_texels);
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut p.invert, "Invert");
-                hint(ui, "Invert", HELP_INVERT);
+        egui::CollapsingHeader::new("Parallax advanced")
+            .id_salt("parallax-advanced")
+            .show(ui, |ui| {
+                let row = Row {
+                    name: "Smooth sharp steps",
+                    range: 0.0..=8.0,
+                    default: 0.0,
+                    help: HELP_SMOOTH,
+                    scale: 1.0,
+                    suffix: " texels",
+                    decimals: 1,
+                    log: false,
+                };
+                slider_row(ui, &row, &mut p.smooth_texels);
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut p.invert, "Invert");
+                    hint(ui, "Invert", HELP_INVERT);
+                });
+                if let Some((_, r)) = out.as_ref().and_then(|o| o.parallax.as_ref()) {
+                    ui.add_space(6.0);
+                    small(
+                        ui,
+                        &format!("{:.1}× deeper than the normal implies", r.times_normal),
+                    );
+                    small(ui, &format!("Levels used: {} of 256", r.levels_used));
+                    small(ui, &format!("Clipped: {:.1} %", r.clipped_share * 100.0));
+                }
             });
-            if let Some((_, r)) = out.as_ref().and_then(|o| o.parallax.as_ref()) {
-                ui.add_space(6.0);
-                small(ui, &format!("{:.1}× deeper than the normal implies", r.times_normal));
-                small(ui, &format!("Levels used: {} of 256", r.levels_used));
-                small(ui, &format!("Clipped: {:.1} %", r.clipped_share * 100.0));
-            }
-        });
     }
 
     fn normal_always(&mut self, ui: &mut egui::Ui) {
-        if self.opened.as_ref().is_some_and(|o| o.kind == Kind::Height { span_texels: None }) {
+        if self
+            .opened
+            .as_ref()
+            .is_some_and(|o| o.kind == Kind::Height { span_texels: None })
+        {
             warn(ui, "Scale unknown");
         }
     }
@@ -796,20 +971,31 @@ impl Tab {
         };
         let m = slider_row(ui, &row, &mut s.master.normal_depth_pct);
         self.dragging |= m.dragging;
-        let name = |g: Green| if g == Green::Opengl { "OpenGL" } else { "DirectX" };
+        let name = |g: Green| {
+            if g == Green::Opengl {
+                "OpenGL"
+            } else {
+                "DirectX"
+            }
+        };
         ui.horizontal(|ui| {
-            egui::ComboBox::from_label("Green direction").selected_text(name(s.normal_green)).show_ui(ui, |ui| {
-                for g in [Green::Directx, Green::Opengl] {
-                    ui.selectable_value(&mut s.normal_green, g, name(g));
-                }
-            });
+            egui::ComboBox::from_label("Green direction")
+                .selected_text(name(s.normal_green))
+                .show_ui(ui, |ui| {
+                    for g in [Green::Directx, Green::Opengl] {
+                        ui.selectable_value(&mut s.normal_green, g, name(g));
+                    }
+                });
             hint(ui, "Green direction", HELP_GREEN);
         });
     }
 
     fn ao_always(&mut self, ui: &mut egui::Ui) {
         if self.running && self.settings.as_ref().is_some_and(|s| s.ticks.ao) {
-            let p = self.progress.as_ref().map_or(0, |p| p.load(Ordering::Relaxed));
+            let p = self
+                .progress
+                .as_ref()
+                .map_or(0, |p| p.load(Ordering::Relaxed));
             ui.add(egui::ProgressBar::new(p as f32 / 1000.0).text("Making AO…"));
         }
     }
@@ -829,7 +1015,10 @@ impl Tab {
         };
         let m = slider_row(ui, &row, &mut s.ao.reach);
         self.dragging |= m.dragging;
-        line(ui, &format!("About {:.0} texels", s.ao.reach * width as f32));
+        line(
+            ui,
+            &format!("About {:.0} texels", s.ao.reach * width as f32),
+        );
         let row = Row {
             name: "AO strength",
             range: 0.5..=3.0,
@@ -841,7 +1030,11 @@ impl Tab {
             log: false,
         };
         slider_row(ui, &row, &mut s.ao.darkness);
-        let m = slider_row(ui, &surface_depth_row("Surface depth"), &mut s.ao.surface_depth);
+        let m = slider_row(
+            ui,
+            &surface_depth_row("Surface depth"),
+            &mut s.ao.surface_depth,
+        );
         self.dragging |= m.dragging;
         for l in AO_LINES {
             line(ui, l);
@@ -894,17 +1087,25 @@ impl Tab {
         } else if v != s.crevice_at(width) {
             s.crevice = Some(v);
         }
-        egui::CollapsingHeader::new("Cavity advanced").id_salt("cavity-advanced").show(ui, |ui| {
-            let m = slider_row(ui, &surface_depth_row("Surface depth (shared with AO)"), &mut s.ao.surface_depth);
-            self.dragging |= m.dragging;
-        });
+        egui::CollapsingHeader::new("Cavity advanced")
+            .id_salt("cavity-advanced")
+            .show(ui, |ui| {
+                let m = slider_row(
+                    ui,
+                    &surface_depth_row("Surface depth (shared with AO)"),
+                    &mut s.ao.surface_depth,
+                );
+                self.dragging |= m.dragging;
+            });
     }
 
-    /// The master's width: the newest outputs', or the chosen size before any.
+    /// The full-size master's width (not a draft's, and matching the source's aspect before any output).
     fn master_width(&self) -> u32 {
-        match (&self.outputs, &self.settings) {
-            (Some(o), _) => o.size.0,
-            (None, Some(s)) => s.master.size,
+        match (&self.opened, &self.settings) {
+            (Some(o), Some(s)) => {
+                crate::from_normal::dims((o.img.width, o.img.height), s.master.size).0
+            }
+            (_, Some(s)) => s.master.size,
             _ => 1024,
         }
     }
@@ -913,7 +1114,10 @@ impl Tab {
         let Some(s) = &self.settings else { return 0 };
         let t = s.ticks;
         let normal = t.normal && self.opened.as_ref().is_some_and(|o| o.kind != Kind::Normal);
-        [t.height, t.parallax, normal, t.ao, t.curvature, t.cavity].iter().filter(|&&b| b).count()
+        [t.height, t.parallax, normal, t.ao, t.curvature, t.cavity]
+            .iter()
+            .filter(|&&b| b)
+            .count()
     }
 
     fn save_rows(&mut self, ui: &mut egui::Ui) {
@@ -937,36 +1141,40 @@ impl Tab {
 
     /// The files this tab has open, with one still being read.
     pub fn open_files(&self) -> Vec<PathBuf> {
-        self.opened.iter().map(|o| &o.path).chain(self.opening.iter().map(|(p, _)| p)).cloned().collect()
+        self.open_file_paths().map(Path::to_path_buf).collect()
+    }
+
+    /// Borrows every open file path without allocating.
+    pub fn open_file_paths(&self) -> impl Iterator<Item = &Path> + Clone {
+        self.opened
+            .iter()
+            .map(|o| o.path.as_path())
+            .chain(self.opening.iter().map(|(p, _)| p.as_path()))
     }
 
     /// Saves every ticked map, or only the map of kind `only`, on a thread (`save::start`). The files are written at
     /// once when nothing on disk needs a choice; otherwise the dialog opens when the thread answers.
     fn save(&mut self, only: Option<MapKind>, ctx: &egui::Context) {
-        let (Some(o), Some(s), Some(out), Some(f)) = (&self.opened, &self.settings, &self.outputs, &self.folder) else {
+        let (Some(o), Some(s), Some(out), Some(f)) =
+            (&self.opened, &self.settings, &self.outputs, &self.folder)
+        else {
             return;
         };
         let (o, s, out, f) = (o.clone(), s.clone(), out.clone(), f.clone());
         let sources = [self.open_files(), self.elsewhere.clone()].concat();
         self.status = None;
         self.saving = Some(save::start(ctx, sources, says(f.clone()), move || {
-            let mut plan = save::plan(&o, &s, &out, &f);
-            plan.retain(|(k, _)| only.is_none_or(|only| *k == only));
-            plan
+            save::plan_only(&o, &s, &out, &f, only)
         }));
     }
 
     fn review_dialog(&mut self, ctx: &egui::Context) {
-        let Some(r) = &mut self.review else { return };
-        match save::dialog(ctx, r) {
-            Some(true) => {
-                let r = self.review.take().expect("the dialog is open");
-                // All or nothing; an `Err` names the failing file and says nothing was changed.
-                self.saving = Some(save::start_write(ctx, r, [self.open_files(), self.elsewhere.clone()].concat()));
-            }
-            Some(false) => self.review = None,
-            None => {}
-        }
+        let open_files: Vec<PathBuf> = if self.review.is_some() {
+            [self.open_files(), self.elsewhere.clone()].concat()
+        } else {
+            Vec::new()
+        };
+        save::poll_dialog(ctx, &mut self.review, &mut self.saving, || open_files);
     }
 }
 
@@ -974,7 +1182,10 @@ impl Tab {
 fn says(f: PathBuf) -> save::Say {
     Box::new(move |written, kept| match written {
         0 if kept > 0 => format!("Nothing saved: the files in {} were kept", f.display()),
-        0 => format!("Nothing to save: the files in {} already match", f.display()),
+        0 => format!(
+            "Nothing to save: the files in {} already match",
+            f.display()
+        ),
         1 => format!("Saved 1 map to {}", f.display()),
         n => format!("Saved {n} maps to {}", f.display()),
     })

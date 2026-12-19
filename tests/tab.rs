@@ -7,11 +7,11 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use texalith::from_normal::input::Kind;
 use texalith::from_normal::maps::{FlatLevel, Gray, ParallaxReport};
-use texalith::marker::MapKind;
 use texalith::from_normal::master::MasterReport;
 use texalith::from_normal::open::{open, Opened};
 use texalith::from_normal::settings::Settings;
 use texalith::from_normal::worker::{Job, Outputs, Reply};
+use texalith::marker::MapKind;
 use texalith::tab::{Tab, COLUMN_WIDTH};
 
 struct Rig {
@@ -27,17 +27,26 @@ fn rig<'a>(width: f32) -> (Harness<'a, Tab>, Rig) {
 fn rig_dt<'a>(width: f32, dt: f32) -> (Harness<'a, Tab>, Rig) {
     let (job_tx, job_rx) = channel();
     let (reply_tx, reply_rx) = channel();
-    let h = Harness::builder().with_size(egui::vec2(width, 900.0)).with_step_dt(dt).build_ui_state(
-        |ui, tab: &mut Tab| {
-            tab.drain();
-            egui::Panel::left("column")
-                .resizable(false)
-                .exact_size(COLUMN_WIDTH)
-                .show(ui, |ui| tab.draw_column(ui));
+    let h = Harness::builder()
+        .with_size(egui::vec2(width, 900.0))
+        .with_step_dt(dt)
+        .build_ui_state(
+            |ui, tab: &mut Tab| {
+                tab.drain();
+                egui::Panel::left("column")
+                    .resizable(false)
+                    .exact_size(COLUMN_WIDTH)
+                    .show(ui, |ui| tab.draw_column(ui));
+            },
+            Tab::new(job_tx, reply_rx),
+        );
+    (
+        h,
+        Rig {
+            jobs: job_rx,
+            replies: reply_tx,
         },
-        Tab::new(job_tx, reply_rx),
-    );
-    (h, Rig { jobs: job_rx, replies: reply_tx })
+    )
 }
 
 fn temp(name: &str) -> PathBuf {
@@ -49,18 +58,26 @@ fn temp(name: &str) -> PathBuf {
 
 fn normal_source(name: &str) -> Opened {
     let p = temp(name).join("rock_n.png");
-    image::RgbImage::from_fn(64, 64, |x, _| image::Rgb([(120 + x) as u8, 128, 230])).save(&p).unwrap();
+    image::RgbImage::from_fn(64, 64, |x, _| image::Rgb([(120 + x) as u8, 128, 230]))
+        .save(&p)
+        .unwrap();
     open(&p).unwrap()
 }
 
 fn height_source(name: &str) -> Opened {
     let p = temp(name).join("rock_disp.png");
-    image::GrayImage::from_fn(64, 64, |x, _| image::Luma([(x * 4) as u8])).save(&p).unwrap();
+    image::GrayImage::from_fn(64, 64, |x, _| image::Luma([(x * 4) as u8]))
+        .save(&p)
+        .unwrap();
     open(&p).unwrap()
 }
 
 fn gray() -> Gray {
-    Gray { width: 4, height: 4, px: vec![0.5; 16] }
+    Gray {
+        width: 4,
+        height: 4,
+        px: vec![0.5; 16],
+    }
 }
 
 fn outputs(id: u64) -> Outputs {
@@ -68,15 +85,28 @@ fn outputs(id: u64) -> Outputs {
         id,
         draft: false,
         size: (4, 4),
-        report: MasterReport { fit_mean_deg: Some(1.2), fit_p95_deg: Some(3.4), span_known: true, ..Default::default() },
+        report: MasterReport {
+            fit_mean_deg: Some(1.2),
+            fit_p95_deg: Some(3.4),
+            span_known: true,
+            ..Default::default()
+        },
         match_depth: 0.4,
-        height: (gray(), 12.4),
-        parallax: Some((gray(), ParallaxReport { times_normal: 9.6, shader_depth_pct: 1.0, levels_used: 61, clipped_share: 0.0 })),
-        normal: Some(vec![[0.5, 0.5, 1.0, 1.0]; 16]),
-        preview_normal: vec![[0.5, 0.5, 1.0, 1.0]; 16],
-        ao: Some(gray()),
-        cavity: Some(gray()),
-        curvature: Some(gray()),
+        height: (std::sync::Arc::new(gray()), 12.4),
+        parallax: Some((
+            std::sync::Arc::new(gray()),
+            ParallaxReport {
+                times_normal: 9.6,
+                shader_depth_pct: 1.0,
+                levels_used: 61,
+                clipped_share: 0.0,
+            },
+        )),
+        normal: Some(std::sync::Arc::new(vec![[0.5, 0.5, 1.0, 1.0]; 16])),
+        preview_normal: std::sync::Arc::new(vec![[0.5, 0.5, 1.0, 1.0]; 16]),
+        ao: Some(std::sync::Arc::new(gray())),
+        cavity: Some(std::sync::Arc::new(gray())),
+        curvature: Some(std::sync::Arc::new(gray())),
         compare: None,
         preview: None,
     }
@@ -95,7 +125,10 @@ fn the_empty_tab_has_one_action() {
     let (mut h, _rig) = rig(1280.0);
     h.run_steps(2);
     h.get_by_role_and_label(Role::Button, "Open a normal or height map…");
-    assert!(h.get_by_role_and_label(Role::Button, "Save").accesskit_node().is_disabled());
+    assert!(h
+        .get_by_role_and_label(Role::Button, "Save")
+        .accesskit_node()
+        .is_disabled());
     assert_eq!(h.query_all_by_role(Role::Slider).count(), 0);
 }
 
@@ -122,10 +155,15 @@ fn dragging_flatten_sends_drafts_and_release_sends_a_full_job() {
     }
     h.run_steps(2);
     let id = h.state().jobs_sent;
-    rig.replies.send(Reply::Done(Box::new(outputs(id)))).unwrap();
+    rig.replies
+        .send(Reply::Done(Box::new(outputs(id))))
+        .unwrap();
     h.run_steps(2);
     jobs(&rig);
-    let c = h.get_by_role_and_label(Role::Slider, "Flatten broad shapes").rect().center();
+    let c = h
+        .get_by_role_and_label(Role::Slider, "Flatten broad shapes")
+        .rect()
+        .center();
     h.hover_at(c);
     h.step();
     h.drag_at(c);
@@ -138,7 +176,10 @@ fn dragging_flatten_sends_drafts_and_release_sends_a_full_job() {
     h.run_steps(2);
     let last = jobs(&rig).pop().expect("a job on release");
     assert!(!last.draft);
-    assert_eq!(last.settings.master.flatten, h.state().settings.as_ref().unwrap().master.flatten);
+    assert_eq!(
+        last.settings.master.flatten,
+        h.state().settings.as_ref().unwrap().master.flatten
+    );
 }
 
 /// Presses the slider named `label` at its centre and moves it right for ten frames at 60 a second. Returns where
@@ -214,12 +255,20 @@ fn moving_a_slider_stops_the_running_job_and_a_new_one_follows() {
     h.run_steps(2);
     let first = jobs(&rig).pop().expect("the job for the opened file"); // still running: no reply
     let end = hold_and_move(&mut h, "Depth");
-    assert!(first.cancel.load(std::sync::atomic::Ordering::Relaxed), "its result would land in the middle of the drag");
+    assert!(
+        first.cancel.load(std::sync::atomic::Ordering::Relaxed),
+        "its result would land in the middle of the drag"
+    );
     assert!(jobs(&rig).is_empty());
     // The thread can be past its last cancel check (packing the preview's maps) and still answer.
-    rig.replies.send(Reply::Done(Box::new(outputs(first.id)))).unwrap();
+    rig.replies
+        .send(Reply::Done(Box::new(outputs(first.id))))
+        .unwrap();
     h.run_steps(2);
-    assert!(h.state().outputs.is_none(), "a stopped job's result is not shown");
+    assert!(
+        h.state().outputs.is_none(),
+        "a stopped job's result is not shown"
+    );
     h.drop_at(end);
     h.run_steps(2);
     let last = jobs(&rig).pop().expect("a job on release");
@@ -289,7 +338,10 @@ fn every_option_has_a_help_button_and_no_sentence_is_drawn() {
         h.get_by_role_and_label(Role::Button, &texalith::tab::hint_name(what, text));
         assert!(!label_exists(&h, text), "still drawn: {text}");
     }
-    assert!(label_exists(&h, "Estimated from the normal, not baked from a mesh."));
+    assert!(label_exists(
+        &h,
+        "Estimated from the normal, not baked from a mesh."
+    ));
     assert!(label_exists(&h, "If you have a real height, load it."));
 }
 
@@ -311,11 +363,17 @@ fn height_data_starts_unticked_below_the_other_maps() {
     h.state_mut().accept(normal_source("height-last"));
     rig.replies.send(Reply::Done(Box::new(outputs(1)))).unwrap();
     h.run_steps(3);
-    assert_eq!(toggled(&h, Role::CheckBox, "Height data"), Some(egui::accesskit::Toggled::False));
+    assert_eq!(
+        toggled(&h, Role::CheckBox, "Height data"),
+        Some(egui::accesskit::Toggled::False)
+    );
     h.get_by_role_and_label(Role::Button, "Show Height data settings");
     let top = |name: &str| h.get_by_role_and_label(Role::CheckBox, name).rect().top();
     for name in ["Parallax", "AO", "Curvature", "Cavity"] {
-        assert!(top("Height data") > top(name), "Height data is above {name}");
+        assert!(
+            top("Height data") > top(name),
+            "Height data is above {name}"
+        );
     }
     h.get_by_role_and_label(Role::Button, "Save 2 maps");
 }
@@ -341,7 +399,8 @@ fn reset_buttons_name_their_default() {
     }
     h.run_steps(2);
     // Height data is the last section, below the fold for a pointer click.
-    h.get_by_role_and_label(Role::Button, "Reset Flatten broad shapes to 0.3").click_accesskit();
+    h.get_by_role_and_label(Role::Button, "Reset Flatten broad shapes to 0.3")
+        .click_accesskit();
     h.run_steps(2);
     assert_eq!(h.state().settings.as_ref().unwrap().master.flatten, 0.3);
 }
@@ -357,7 +416,9 @@ fn ready(name: &str) -> (Harness<'static, Tab>, Rig, PathBuf) {
     h.run_steps(2);
     // The tick sent a second job; the reply answers the newest.
     let id = h.state().jobs_sent;
-    rig.replies.send(Reply::Done(Box::new(outputs(id)))).unwrap();
+    rig.replies
+        .send(Reply::Done(Box::new(outputs(id))))
+        .unwrap();
     h.run_steps(2);
     (h, rig, dir)
 }
@@ -365,7 +426,9 @@ fn ready(name: &str) -> (Harness<'static, Tab>, Rig, PathBuf) {
 /// A plain PNG with no marker at `rock_ao.png`; returns its bytes.
 fn foreign(dir: &std::path::Path) -> Vec<u8> {
     let p = dir.join("rock_ao.png");
-    image::GrayImage::from_fn(4, 4, |x, _| image::Luma([x as u8 * 60])).save(&p).unwrap();
+    image::GrayImage::from_fn(4, 4, |x, _| image::Luma([x as u8 * 60]))
+        .save(&p)
+        .unwrap();
     std::fs::read(p).unwrap()
 }
 
@@ -374,7 +437,9 @@ fn the_new_words_are_on_the_column() {
     let (h, _rig, _dir) = ready("words");
     h.get_by_role_and_label(Role::Slider, "AO strength");
     h.get_by_role_and_label(Role::Button, "Reset AO strength to 1");
-    assert!(h.query_by_role_and_label(Role::Slider, "Darkness").is_none());
+    assert!(h
+        .query_by_role_and_label(Role::Slider, "Darkness")
+        .is_none());
     assert_eq!(h.query_all_by_label("Fine surface detail").count(), 2); // under Height and under Parallax
     assert_eq!(h.query_all_by_label("Surface detail only").count(), 0);
     // The preset combo is also labelled "Material", so the heading is counted, not found alone.
@@ -387,7 +452,8 @@ const BACKUP: &str = "Keep a backup in _sdc\\texalith-backup";
 
 /// An AccessKit click: `click()` is a pointer click at the widget's centre, and Save sits below the 900 px fold.
 fn press(h: &mut Harness<'_, Tab>, label: &str) {
-    h.get_by_role_and_label(Role::Button, label).click_accesskit();
+    h.get_by_role_and_label(Role::Button, label)
+        .click_accesskit();
     h.run_steps(2);
     saved(h);
 }
@@ -415,7 +481,9 @@ fn held_save(ctx: &egui::Context) -> (std::sync::mpsc::Sender<()>, texalith::sav
 }
 
 fn toggled(h: &Harness<'_, Tab>, role: Role, label: &str) -> Option<egui::accesskit::Toggled> {
-    h.get_by_role_and_label(role, label).accesskit_node().toggled()
+    h.get_by_role_and_label(role, label)
+        .accesskit_node()
+        .toggled()
 }
 
 #[test]
@@ -423,7 +491,11 @@ fn save_without_conflicts_writes_at_once() {
     let (mut h, _rig, dir) = ready("save");
     press(&mut h, "Save 3 maps");
     for f in ["rock_height.png", "rock_parallax.png", "rock_ao.png"] {
-        assert!(dir.join(f).is_file(), "{f} written; status {:?}", h.state().status);
+        assert!(
+            dir.join(f).is_file(),
+            "{f} written; status {:?}",
+            h.state().status
+        );
     }
     assert!(!label_exists(&h, REVIEW));
     match &h.state().status {
@@ -439,11 +511,26 @@ fn a_foreign_file_opens_the_dialog_with_keep_chosen() {
     press(&mut h, "Save 3 maps");
     assert!(label_exists(&h, REVIEW));
     assert!(label_exists(&h, "rock_ao.png"));
-    assert!(label_exists(&h, "Not made by Texalith, or its marker was removed"));
-    assert_eq!(toggled(&h, Role::Button, "Keep rock_ao.png"), Some(egui::accesskit::Toggled::True));
-    assert_eq!(toggled(&h, Role::Button, "Overwrite rock_ao.png"), Some(egui::accesskit::Toggled::False));
-    assert_eq!(toggled(&h, Role::CheckBox, BACKUP), Some(egui::accesskit::Toggled::True));
-    assert!(!dir.join("rock_height.png").exists(), "nothing written before the answer");
+    assert!(label_exists(
+        &h,
+        "Not made by Texalith, or its marker was removed"
+    ));
+    assert_eq!(
+        toggled(&h, Role::Button, "Keep rock_ao.png"),
+        Some(egui::accesskit::Toggled::True)
+    );
+    assert_eq!(
+        toggled(&h, Role::Button, "Overwrite rock_ao.png"),
+        Some(egui::accesskit::Toggled::False)
+    );
+    assert_eq!(
+        toggled(&h, Role::CheckBox, BACKUP),
+        Some(egui::accesskit::Toggled::True)
+    );
+    assert!(
+        !dir.join("rock_height.png").exists(),
+        "nothing written before the answer"
+    );
 }
 
 #[test]
@@ -469,7 +556,10 @@ fn overwrite_with_backup_writes_and_keeps_the_old_file() {
     press(&mut h, "Save");
     assert!(!label_exists(&h, REVIEW));
     assert_ne!(std::fs::read(dir.join("rock_ao.png")).unwrap(), old);
-    assert_eq!(std::fs::read(dir.join("_sdc").join("texalith-backup").join("rock_ao.png")).unwrap(), old);
+    assert_eq!(
+        std::fs::read(dir.join("_sdc").join("texalith-backup").join("rock_ao.png")).unwrap(),
+        old
+    );
     assert!(dir.join("rock_height.png").is_file());
     assert!(matches!(&h.state().status, Some(Ok(_))));
 }
@@ -517,7 +607,11 @@ fn the_column_fits_at_the_checked_widths() {
     for (width, source) in [(1100.0, 0), (1280.0, 0), (1600.0, 0), (1100.0, 1)] {
         let (mut h, rig) = rig(width);
         let name = format!("fit{width}-{source}");
-        h.state_mut().accept(if source == 0 { normal_source(&name) } else { height_source(&name) });
+        h.state_mut().accept(if source == 0 {
+            normal_source(&name)
+        } else {
+            height_source(&name)
+        });
         {
             let t = &mut h.state_mut().settings.as_mut().unwrap().ticks;
             (t.height, t.curvature, t.cavity) = (true, true, true);
@@ -528,14 +622,21 @@ fn the_column_fits_at_the_checked_widths() {
         let panel = egui::containers::panel::PanelState::load(&h.ctx, egui::Id::new("column"))
             .expect("the column was drawn")
             .outer_rect;
-        assert!((panel.width() - COLUMN_WIDTH).abs() < 0.5, "column width at {width}: {panel:?}");
+        assert!(
+            (panel.width() - COLUMN_WIDTH).abs() < 0.5,
+            "column width at {width}: {panel:?}"
+        );
         let widgets = h.ctx.viewport(|v| v.this_pass.widgets.clone());
         for (_, layer) in widgets.layers() {
             // Containers have no sense and span the root; only widgets a person can use count. The
             // unclipped rect, so a row that needs horizontal scrolling to reach also fails.
             for w in layer.iter().filter(|w| w.sense != egui::Sense::hover()) {
                 let r = w.rect;
-                assert!(r.max.x <= panel.max.x + 0.5, "past the column at {width}: {r:?} {:?}", w.id);
+                assert!(
+                    r.max.x <= panel.max.x + 0.5,
+                    "past the column at {width}: {r:?} {:?}",
+                    w.id
+                );
             }
         }
     }
@@ -568,16 +669,30 @@ fn an_rnm_input_shows_the_warning() {
 }
 
 fn column(h: &Harness<'_, Tab>) -> egui::Rect {
-    egui::containers::panel::PanelState::load(&h.ctx, egui::Id::new("column")).expect("the column was drawn").outer_rect
+    egui::containers::panel::PanelState::load(&h.ctx, egui::Id::new("column"))
+        .expect("the column was drawn")
+        .outer_rect
 }
 
 #[test]
 fn a_thumb_is_at_most_64_on_its_long_side() {
     let mut o = outputs(1);
-    o.height.0 = Gray { width: 256, height: 128, px: vec![0.5; 256 * 128] };
+    o.height.0 = std::sync::Arc::new(Gray {
+        width: 256,
+        height: 128,
+        px: vec![0.5; 256 * 128],
+    });
     o.curvature = None;
-    assert_eq!(texalith::view2d::thumb(&o, MapKind::HeightData).unwrap().size, [64, 32]);
-    assert_eq!(texalith::view2d::thumb(&o, MapKind::Ao).unwrap().size, [4, 4]);
+    assert_eq!(
+        texalith::view2d::thumb(&o, MapKind::HeightData)
+            .unwrap()
+            .size,
+        [64, 32]
+    );
+    assert_eq!(
+        texalith::view2d::thumb(&o, MapKind::Ao).unwrap().size,
+        [4, 4]
+    );
     assert!(texalith::view2d::thumb(&o, MapKind::Curvature).is_none());
 }
 
@@ -588,20 +703,30 @@ fn sections_have_a_tick_a_thumbnail_and_a_toggle() {
     for name in ["Height data", "Parallax", "AO"] {
         h.get_by_role_and_label(Role::CheckBox, name);
         h.get_by_role_and_label(Role::Button, &format!("Hide {name} settings"));
-        let t = h.get_by_role_and_label(Role::Image, &format!("{name} thumbnail")).rect();
-        assert!(t.max.x <= panel.max.x && t.width() <= 36.5 && t.height() <= 36.5, "{name}: {t:?}");
+        let t = h
+            .get_by_role_and_label(Role::Image, &format!("{name} thumbnail"))
+            .rect();
+        assert!(
+            t.max.x <= panel.max.x && t.width() <= 36.5 && t.height() <= 36.5,
+            "{name}: {t:?}"
+        );
     }
     for name in ["Curvature", "Cavity"] {
         h.get_by_role_and_label(Role::Button, &format!("Show {name} settings"));
     }
-    assert!(h.query_by_role_and_label(Role::CheckBox, "Normal").is_none()); // a normal source
+    assert!(h
+        .query_by_role_and_label(Role::CheckBox, "Normal")
+        .is_none()); // a normal source
 }
 
 #[test]
 fn ticking_a_closed_section_opens_it() {
     let (mut h, rig, _dir) = ready("tick-opens");
-    assert!(h.query_by_role_and_label(Role::Slider, "Line thickness").is_none());
-    h.get_by_role_and_label(Role::CheckBox, "Curvature").click_accesskit();
+    assert!(h
+        .query_by_role_and_label(Role::Slider, "Line thickness")
+        .is_none());
+    h.get_by_role_and_label(Role::CheckBox, "Curvature")
+        .click_accesskit();
     h.run_steps(3);
     h.get_by_role_and_label(Role::Slider, "Line thickness");
     h.get_by_role_and_label(Role::Button, "Hide Curvature settings");
@@ -617,7 +742,8 @@ fn an_unmade_map_says_so() {
     rig.replies.send(Reply::Done(Box::new(o))).unwrap();
     h.run_steps(3);
     h.get_by_role_and_label(Role::Image, "Curvature not made");
-    h.get_by_role_and_label(Role::Button, "Show Curvature settings").click_accesskit();
+    h.get_by_role_and_label(Role::Button, "Show Curvature settings")
+        .click_accesskit();
     h.run_steps(3);
     assert!(label_exists(&h, "Tick Curvature to make this map."));
 }
@@ -629,13 +755,17 @@ fn closing_a_section_keeps_its_progress_and_white_has_no_warning() {
     h.state_mut().settings.as_mut().unwrap().parallax.flat = FlatLevel::White;
     h.run_steps(3);
     for name in ["Parallax", "AO"] {
-        h.get_by_role_and_label(Role::Button, &format!("Hide {name} settings")).click_accesskit();
+        h.get_by_role_and_label(Role::Button, &format!("Hide {name} settings"))
+            .click_accesskit();
         h.run_steps(3);
     }
     assert!(h.query_by_role_and_label(Role::Slider, "Depth").is_none());
     assert!(h.query_by_role_and_label(Role::Slider, "Reach").is_none());
     // The preview draws a White map resting on white, so nothing warns about it.
-    assert!(!label_exists(&h, "This preview pivots on mid-grey, so a White map looks shifted in 3D."));
+    assert!(!label_exists(
+        &h,
+        "This preview pivots on mid-grey, so a White map looks shifted in 3D."
+    ));
     assert_eq!(h.query_all_by_role(Role::ProgressIndicator).count(), 1);
 }
 
@@ -648,7 +778,8 @@ fn flatten_shows_under_height_and_parallax_as_one_setting() {
     h.get_by_role_and_label(Role::Slider, SHARED);
     h.state_mut().settings.as_mut().unwrap().master.flatten = 0.8;
     h.run_steps(2);
-    h.get_by_role_and_label(Role::Button, &format!("Reset {SHARED} to 0.3")).click_accesskit();
+    h.get_by_role_and_label(Role::Button, &format!("Reset {SHARED} to 0.3"))
+        .click_accesskit();
     h.run_steps(2);
     assert_eq!(h.state().settings.as_ref().unwrap().master.flatten, 0.3);
 }
@@ -657,10 +788,14 @@ fn flatten_shows_under_height_and_parallax_as_one_setting() {
 fn the_shared_flatten_sends_drafts_too() {
     let (mut h, rig, _dir) = ready("shared-drag");
     // Height closed, so the copy under Parallax sits near the top: a pointer drag misses a slider below the fold.
-    h.get_by_role_and_label(Role::Button, "Hide Height data settings").click_accesskit();
+    h.get_by_role_and_label(Role::Button, "Hide Height data settings")
+        .click_accesskit();
     h.run_steps(3);
     jobs(&rig);
-    let c = h.get_by_role_and_label(Role::Slider, SHARED).rect().center();
+    let c = h
+        .get_by_role_and_label(Role::Slider, SHARED)
+        .rect()
+        .center();
     assert!(c.y < 880.0, "the shared slider is below the fold: {c:?}");
     h.hover_at(c);
     h.step();
@@ -673,7 +808,10 @@ fn the_shared_flatten_sends_drafts_too() {
     h.run_steps(2);
     let last = jobs(&rig).pop().expect("a job on release");
     assert!(!last.draft);
-    assert_eq!(last.settings.master.flatten, h.state().settings.as_ref().unwrap().master.flatten);
+    assert_eq!(
+        last.settings.master.flatten,
+        h.state().settings.as_ref().unwrap().master.flatten
+    );
 }
 
 #[test]
@@ -683,14 +821,20 @@ fn a_height_source_has_no_flatten() {
     rig.replies.send(Reply::Done(Box::new(outputs(1)))).unwrap();
     h.run_steps(3);
     h.get_by_role_and_label(Role::Slider, "Depth");
-    assert!(h.query_by_role_and_label(Role::Slider, "Flatten broad shapes").is_none());
+    assert!(h
+        .query_by_role_and_label(Role::Slider, "Flatten broad shapes")
+        .is_none());
     assert!(h.query_by_role_and_label(Role::Slider, SHARED).is_none());
 }
 
 #[test]
 fn the_parallax_readouts_live_in_advanced() {
     let (mut h, _rig, _dir) = ready("readouts"); // outputs(1): 9.6 times, 61 levels, nothing clipped
-    let lines = ["9.6× deeper than the normal implies", "Levels used: 61 of 256", "Clipped: 0.0 %"];
+    let lines = [
+        "9.6× deeper than the normal implies",
+        "Levels used: 61 of 256",
+        "Clipped: 0.0 %",
+    ];
     assert!(lines.iter().all(|l| !label_exists(&h, l)));
     h.get_by_label("Parallax advanced").click_accesskit();
     h.run_steps(3);
@@ -709,7 +853,8 @@ fn few_levels_warn_outside_advanced() {
     h.run_steps(3);
     let line = "Only 33 of 256 grey levels are used; raise Depth.";
     assert!(label_exists(&h, line));
-    h.get_by_role_and_label(Role::Button, "Hide Parallax settings").click_accesskit();
+    h.get_by_role_and_label(Role::Button, "Hide Parallax settings")
+        .click_accesskit();
     h.run_steps(3);
     assert!(label_exists(&h, line));
 }
@@ -729,18 +874,32 @@ fn a_section_save_waits_for_full_outputs() {
     h.state_mut().accept(normal_source("wait"));
     h.state_mut().settings.as_mut().unwrap().ticks.height = true;
     h.run_steps(2);
-    let off = |h: &Harness<'_, Tab>| h.get_by_role_and_label(Role::Button, "Save AO").accesskit_node().is_disabled();
+    let off = |h: &Harness<'_, Tab>| {
+        h.get_by_role_and_label(Role::Button, "Save AO")
+            .accesskit_node()
+            .is_disabled()
+    };
     assert!(off(&h)); // running, nothing in
-    rig.replies.send(Reply::Done(Box::new(Outputs { draft: true, ..outputs(1) }))).unwrap();
+    rig.replies
+        .send(Reply::Done(Box::new(Outputs {
+            draft: true,
+            ..outputs(1)
+        })))
+        .unwrap();
     h.run_steps(2);
     assert!(off(&h)); // a draft
     h.state_mut().settings.as_mut().unwrap().ticks.height = false;
     h.run_steps(2);
     let id = jobs(&rig).last().unwrap().id; // the untick sent a job
-    rig.replies.send(Reply::Done(Box::new(outputs(id)))).unwrap();
+    rig.replies
+        .send(Reply::Done(Box::new(outputs(id))))
+        .unwrap();
     h.run_steps(2);
     assert!(!off(&h)); // full outputs, nothing running
-    assert!(h.get_by_role_and_label(Role::Button, "Save Height data").accesskit_node().is_disabled()); // unticked
+    assert!(h
+        .get_by_role_and_label(Role::Button, "Save Height data")
+        .accesskit_node()
+        .is_disabled()); // unticked
     h.state_mut().settings.as_mut().unwrap().ao.reach = 0.2;
     h.run_steps(2);
     assert!(off(&h)); // the full outputs are still shown, but a newer job is running
@@ -761,13 +920,19 @@ fn a_section_save_asks_about_its_own_file_only() {
 fn compare_under_parallax_shows_its_strip_there() {
     let (mut h, rig, _dir) = ready("compare-shared");
     // Height closed: the strip under Height cannot be the one found.
-    h.get_by_role_and_label(Role::Button, "Hide Height data settings").click_accesskit();
+    h.get_by_role_and_label(Role::Button, "Hide Height data settings")
+        .click_accesskit();
     h.run_steps(3);
     press(&mut h, "Compare (shared with Height)");
     let job = jobs(&rig).pop().expect("Compare sends a job");
     assert!(job.compare);
-    let three = Some([gray(), gray(), gray()]);
-    rig.replies.send(Reply::Done(Box::new(Outputs { compare: three, ..outputs(job.id) }))).unwrap();
+    let three = Some(std::sync::Arc::new([gray(), gray(), gray()]));
+    rig.replies
+        .send(Reply::Done(Box::new(Outputs {
+            compare: three,
+            ..outputs(job.id)
+        })))
+        .unwrap();
     h.run_steps(2);
     press(&mut h, "Use Flatten 1 (shared with Height)");
     assert_eq!(h.state().settings.as_ref().unwrap().master.flatten, 1.0);
@@ -778,22 +943,32 @@ fn both_compare_strips_have_their_own_names() {
     let (mut h, rig, _dir) = ready("compare-both");
     press(&mut h, "Compare");
     let job = jobs(&rig).pop().expect("Compare sends a job");
-    let three = Some([gray(), gray(), gray()]);
-    rig.replies.send(Reply::Done(Box::new(Outputs { compare: three, ..outputs(job.id) }))).unwrap();
+    let three = Some(std::sync::Arc::new([gray(), gray(), gray()]));
+    rig.replies
+        .send(Reply::Done(Box::new(Outputs {
+            compare: three,
+            ..outputs(job.id)
+        })))
+        .unwrap();
     h.run_steps(2);
     for label in ["0", "Current", "1"] {
         h.get_by_role_and_label(Role::Button, &format!("Use Flatten {label}"));
-        h.get_by_role_and_label(Role::Button, &format!("Use Flatten {label} (shared with Height)"));
+        h.get_by_role_and_label(
+            Role::Button,
+            &format!("Use Flatten {label} (shared with Height)"),
+        );
     }
 }
 
 #[test]
 fn picking_a_preset_leaves_its_section_open() {
     let (mut h, _rig, _dir) = ready("preset");
-    h.get_by_role_and_label(Role::ComboBox, "Material").click_accesskit();
+    h.get_by_role_and_label(Role::ComboBox, "Material")
+        .click_accesskit();
     h.run_steps(2);
     let (name, v) = texalith::from_normal::settings::PRESETS[0];
-    h.get_by_role_and_label(Role::Button, &format!("{name} ({v})")).click_accesskit();
+    h.get_by_role_and_label(Role::Button, &format!("{name} ({v})"))
+        .click_accesskit();
     h.run_steps(3);
     assert_eq!(h.state().settings.as_ref().unwrap().master.flatten, v);
     h.get_by_role_and_label(Role::Button, "Hide Height data settings");
@@ -807,14 +982,24 @@ fn match_the_normal_keeps_the_exact_depth() {
     h.run_steps(2);
     let id = h.state().jobs_sent;
     // 1.465 %: between two whole percents, which is all the Depth slider shows.
-    rig.replies.send(Reply::Done(Box::new(Outputs { match_depth: 0.01465, ..outputs(id) }))).unwrap();
+    rig.replies
+        .send(Reply::Done(Box::new(Outputs {
+            match_depth: 0.01465,
+            ..outputs(id)
+        })))
+        .unwrap();
     h.run_steps(2);
     jobs(&rig);
-    h.get_by_role_and_label(Role::Button, "Match the normal").click_accesskit();
+    h.get_by_role_and_label(Role::Button, "Match the normal")
+        .click_accesskit();
     h.run_steps(4);
     assert_eq!(h.state().settings.as_ref().unwrap().parallax.depth, 0.01465);
     let sent = jobs(&rig);
-    assert_eq!(sent.len(), 1, "one job for the matched depth, none for a rounded copy of it");
+    assert_eq!(
+        sent.len(),
+        1,
+        "one job for the matched depth, none for a rounded copy of it"
+    );
     assert_eq!(sent[0].settings.parallax.depth, 0.01465);
 }
 
@@ -824,7 +1009,7 @@ fn a_value_that_comes_back_after_its_job_was_stopped_is_sent_again() {
     h.state_mut().accept(normal_source("back"));
     h.run_steps(2);
     let first = jobs(&rig).pop().expect("the job for the opened file"); // still running: no reply
-    // The button is held (on nothing), so a changed value waits and the running job is stopped.
+                                                                        // The button is held (on nothing), so a changed value waits and the running job is stopped.
     let held = egui::pos2(900.0, 450.0);
     h.drag_at(held);
     h.step();
@@ -835,7 +1020,9 @@ fn a_value_that_comes_back_after_its_job_was_stopped_is_sent_again() {
     h.step();
     h.drop_at(held);
     h.run_steps(2);
-    let again = jobs(&rig).pop().expect("the stopped job's value has no result, so it is sent again");
+    let again = jobs(&rig)
+        .pop()
+        .expect("the stopped job's value has no result, so it is sent again");
     assert_eq!(again.settings, first.settings);
 }
 
@@ -845,7 +1032,9 @@ fn a_value_that_comes_back_with_its_result_on_screen_sends_no_job() {
     h.state_mut().accept(normal_source("back-shown"));
     h.run_steps(2);
     let first = jobs(&rig).pop().unwrap();
-    rig.replies.send(Reply::Done(Box::new(outputs(first.id)))).unwrap();
+    rig.replies
+        .send(Reply::Done(Box::new(outputs(first.id))))
+        .unwrap();
     h.run_steps(2);
     let held = egui::pos2(900.0, 450.0);
     h.drag_at(held);
@@ -856,7 +1045,10 @@ fn a_value_that_comes_back_with_its_result_on_screen_sends_no_job() {
     h.step();
     h.drop_at(held);
     h.run_steps(2);
-    assert!(jobs(&rig).is_empty(), "these settings have their result on screen already");
+    assert!(
+        jobs(&rig).is_empty(),
+        "these settings have their result on screen already"
+    );
     assert!(!h.state().running());
 }
 
@@ -866,9 +1058,15 @@ fn stopping_a_job_clears_its_progress() {
     h.state_mut().accept(normal_source("progress"));
     h.run_steps(2);
     let first = jobs(&rig).pop().unwrap();
-    first.progress.store(600, std::sync::atomic::Ordering::Relaxed);
+    first
+        .progress
+        .store(600, std::sync::atomic::Ordering::Relaxed);
     h.run_steps(2);
-    let bar = |h: &Harness<'_, Tab>| h.get_by_role(Role::ProgressIndicator).accesskit_node().numeric_value();
+    let bar = |h: &Harness<'_, Tab>| {
+        h.get_by_role(Role::ProgressIndicator)
+            .accesskit_node()
+            .numeric_value()
+    };
     assert_eq!(bar(&h), Some(60.0));
     let held = egui::pos2(900.0, 450.0);
     h.drag_at(held);
@@ -876,13 +1074,21 @@ fn stopping_a_job_clears_its_progress() {
     h.state_mut().settings.as_mut().unwrap().parallax.depth = 0.5;
     h.run_steps(2);
     assert!(first.cancel.load(std::sync::atomic::Ordering::Relaxed));
-    assert_eq!(bar(&h), Some(0.0), "the stopped job's 60 % is not the next job's progress");
+    assert_eq!(
+        bar(&h),
+        Some(0.0),
+        "the stopped job's 60 % is not the next job's progress"
+    );
 }
 
 #[test]
 fn save_is_off_while_a_save_runs() {
     let (mut h, _rig, _dir) = ready("saving");
-    let off = |h: &Harness<'_, Tab>, l: &str| h.get_by_role_and_label(Role::Button, l).accesskit_node().is_disabled();
+    let off = |h: &Harness<'_, Tab>, l: &str| {
+        h.get_by_role_and_label(Role::Button, l)
+            .accesskit_node()
+            .is_disabled()
+    };
     assert!(!off(&h, "Save 3 maps") && !off(&h, "Save AO"));
     let (gate, saving) = held_save(&h.ctx);
     h.state_mut().saving = Some(saving);
@@ -905,23 +1111,46 @@ fn a_save_still_asks_after_another_file_is_opened() {
     let say = Box::new(|w, k| format!("{w} written, {k} kept, as pressed"));
     let saving = texalith::save::start(&h.ctx, vec![], say, move || {
         let _ = wait.recv();
-        vec![(MapKind::Ao, texalith::export::Planned { path, bytes: vec![1, 2, 3] })]
+        vec![(
+            MapKind::Ao,
+            texalith::export::Planned {
+                path,
+                bytes: vec![1, 2, 3],
+            },
+        )]
     });
     h.state_mut().saving = Some(saving);
     h.run_steps(2);
     h.state_mut().accept(normal_source("saving-open-other"));
-    assert!(h.state().saving.is_some(), "the save still runs, so Save stays off until it answers");
+    assert!(
+        h.state().saving.is_some(),
+        "the save still runs, so Save stays off until it answers"
+    );
     gate.send(()).unwrap();
     saved(&mut h);
-    assert!(label_exists(&h, REVIEW), "the question is asked, not dropped");
+    assert!(
+        label_exists(&h, REVIEW),
+        "the question is asked, not dropped"
+    );
     // The status line is the one of the Save press, not one made from the file open now. The dialog's Save is the
     // one that is on: the column's waits for the new file's maps.
-    let on = |b: &egui_kittest::Node<'_>| b.accesskit_node().label().as_deref() == Some("Save") && !b.accesskit_node().is_disabled();
-    h.query_all_by_role(Role::Button).find(on).expect("the dialog's Save").click_accesskit();
+    let on = |b: &egui_kittest::Node<'_>| {
+        b.accesskit_node().label().as_deref() == Some("Save") && !b.accesskit_node().is_disabled()
+    };
+    h.query_all_by_role(Role::Button)
+        .find(on)
+        .expect("the dialog's Save")
+        .click_accesskit();
     h.run_steps(2);
     saved(&mut h);
-    assert_eq!(h.state().status, Some(Ok("0 written, 1 kept, as pressed".into())));
-    assert_eq!(std::fs::read(dir.join("taken.png")).unwrap(), b"someone else's file");
+    assert_eq!(
+        h.state().status,
+        Some(Ok("0 written, 1 kept, as pressed".into()))
+    );
+    assert_eq!(
+        std::fs::read(dir.join("taken.png")).unwrap(),
+        b"someone else's file"
+    );
 }
 
 #[test]
@@ -929,7 +1158,9 @@ fn a_file_still_being_read_already_counts_as_open() {
     // Another tab's Save asks for this list: a file picked here must be kept before its pixels have arrived.
     let (mut h, _rig) = rig(1280.0);
     let p = temp("opening").join("rock_n.png");
-    image::RgbImage::from_fn(64, 64, |x, _| image::Rgb([(120 + x) as u8, 128, 230])).save(&p).unwrap();
+    image::RgbImage::from_fn(64, 64, |x, _| image::Rgb([(120 + x) as u8, 128, 230]))
+        .save(&p)
+        .unwrap();
     let ctx = h.ctx.clone();
     h.state_mut().start_open(p.clone(), &ctx);
     assert_eq!(h.state().open_files(), vec![p]);
@@ -941,10 +1172,21 @@ fn a_question_is_not_closed_by_the_arrival_of_a_file_picked_before_it() {
     let path = dir.join("taken.png");
     std::fs::write(&path, b"someone else's file").unwrap();
     let (gate, wait) = channel::<()>();
-    let saving = texalith::save::start(&h.ctx, vec![], Box::new(|w, k| format!("{w} written, {k} kept")), move || {
-        let _ = wait.recv();
-        vec![(MapKind::Ao, texalith::export::Planned { path, bytes: vec![1, 2, 3] })]
-    });
+    let saving = texalith::save::start(
+        &h.ctx,
+        vec![],
+        Box::new(|w, k| format!("{w} written, {k} kept")),
+        move || {
+            let _ = wait.recv();
+            vec![(
+                MapKind::Ao,
+                texalith::export::Planned {
+                    path,
+                    bytes: vec![1, 2, 3],
+                },
+            )]
+        },
+    );
     h.state_mut().saving = Some(saving);
     h.run_steps(2);
     // The save asks while the picked file is still being read.
@@ -955,28 +1197,47 @@ fn a_question_is_not_closed_by_the_arrival_of_a_file_picked_before_it() {
     // The file arrives.
     h.state_mut().accept(normal_source("saving-pick-other"));
     h.run_steps(2);
-    assert!(label_exists(&h, REVIEW), "the question is still there to answer");
+    assert!(
+        label_exists(&h, REVIEW),
+        "the question is still there to answer"
+    );
     assert_eq!(h.state().status, Some(Err("a line from the save".into())));
 }
 
 #[test]
 fn the_save_button_stays_put_whatever_the_line_under_it_says() {
     let (mut h, _rig, _dir) = ready("status-row");
-    let top = |h: &Harness<'_, Tab>| h.get_by_role_and_label(Role::Button, "Save 3 maps").rect().min.y;
+    let top = |h: &Harness<'_, Tab>| {
+        h.get_by_role_and_label(Role::Button, "Save 3 maps")
+            .rect()
+            .min
+            .y
+    };
     let idle = top(&h);
-    let long = format!("Nothing to save: rock_n1.png in {} already matches", "a very long folder name ".repeat(12));
+    let long = format!(
+        "Nothing to save: rock_n1.png in {} already matches",
+        "a very long folder name ".repeat(12)
+    );
     h.state_mut().status = Some(Ok(long.clone()));
     h.run_steps(2);
     assert_eq!(top(&h), idle, "a long line");
-    assert!(h.query_by_label(&long).is_some(), "the whole line is still there to read");
+    assert!(
+        h.query_by_label(&long).is_some(),
+        "the whole line is still there to read"
+    );
     h.state_mut().status = Some(Err(long));
     h.run_steps(2);
     assert_eq!(top(&h), idle, "a long error");
     let (_gate, wait) = channel::<()>();
-    let saving = texalith::save::start(&h.ctx, vec![], Box::new(|w, k| format!("{w} written, {k} kept")), move || {
-        let _ = wait.recv();
-        vec![]
-    });
+    let saving = texalith::save::start(
+        &h.ctx,
+        vec![],
+        Box::new(|w, k| format!("{w} written, {k} kept")),
+        move || {
+            let _ = wait.recv();
+            vec![]
+        },
+    );
     h.state_mut().status = None;
     h.state_mut().saving = Some(saving);
     h.run_steps(2);

@@ -4,10 +4,10 @@ use super::input::{classify, Kind};
 use super::master::BuildError;
 use super::sizes;
 use crate::marker::{self, Marker};
-use engine::image::Rgba32F;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use texcore::image::Rgba32F;
 
 #[derive(Debug, Clone)]
 pub struct Opened {
@@ -21,7 +21,7 @@ pub struct Opened {
 
 /// NaN and infinite values (a float file can hold them) become 0: one such texel would make a grey height read as a
 /// normal, or turn the whole solve into NaN. A negative value is kept, a float height may go below 0.
-fn finite(img: &mut Rgba32F) {
+pub(crate) fn finite(img: &mut Rgba32F) {
     for v in img.px.iter_mut().flatten() {
         if !v.is_finite() {
             *v = 0.0;
@@ -32,17 +32,29 @@ fn finite(img: &mut Rgba32F) {
 /// `path` read once, decoded, classified and hashed. A parallax map is refused; the `Err` text is shown as is.
 pub fn open(path: &Path) -> Result<Opened, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let is_png = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    let is_png = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"));
     let marker = if is_png { marker::read(&bytes) } else { None };
-    let (mut img, _) = engine::load::load_image(path).map_err(|e| e.to_string())?;
+    let (mut img, _) = texcore::load::load_image(path).map_err(|e| e.to_string())?;
     finite(&mut img);
     let kind = classify(&img, path, marker.as_ref());
     if kind == Kind::Parallax {
         return Err(BuildError::Parallax.to_string());
     }
-    let source = Source { path: path.to_path_buf(), sha256: format!("{:x}", Sha256::digest(&bytes)) };
+    let source = Source {
+        path: path.to_path_buf(),
+        sha256: format!("{:x}", Sha256::digest(&bytes)),
+    };
     let sizes = sizes((img.width, img.height));
-    Ok(Opened { path: path.to_path_buf(), img: Arc::new(img), kind, source, marker, sizes })
+    Ok(Opened {
+        path: path.to_path_buf(),
+        img: Arc::new(img),
+        kind,
+        source,
+        marker,
+        sizes,
+    })
 }
 
 #[cfg(test)]
@@ -70,8 +82,15 @@ mod tests {
         finite(&mut img);
         assert_eq!(img.px[3], [0.0; 4]);
         assert_eq!(img.px[7], [0.0, 0.0, 0.0, 1.0]);
-        assert_eq!(img.px[9], [-0.5, -0.5, -0.5, 1.0], "a negative height is real data");
-        assert_eq!(classify(&img, Path::new("rock.exr"), None), Kind::Height { span_texels: None });
+        assert_eq!(
+            img.px[9],
+            [-0.5, -0.5, -0.5, 1.0],
+            "a negative height is real data"
+        );
+        assert_eq!(
+            classify(&img, Path::new("rock.exr"), None),
+            Kind::Height { span_texels: None }
+        );
     }
 
     #[test]
@@ -87,7 +106,9 @@ mod tests {
 
     #[test]
     fn a_normal_opens_as_a_normal_with_its_sizes() {
-        let px: Vec<[f32; 4]> = (0..64 * 32).map(|i| [0.5 + 0.2 * ((i % 7) as f32 / 7.0 - 0.5), 0.5, 0.9, 1.0]).collect();
+        let px: Vec<[f32; 4]> = (0..64 * 32)
+            .map(|i| [0.5 + 0.2 * ((i % 7) as f32 / 7.0 - 0.5), 0.5, 0.9, 1.0])
+            .collect();
         let p = temp("normal").join("rock_n.png");
         std::fs::write(&p, encode_rgb16(64, 32, &px, &sample(MapKind::Normal))).unwrap();
         let o = open(&p).unwrap();
@@ -101,14 +122,27 @@ mod tests {
     #[test]
     fn a_marked_height_keeps_its_span() {
         let p = temp("height").join("rock_height.png");
-        std::fs::write(&p, encode_gray16(2, 2, &[0.0, 0.25, 0.5, 1.0], &sample(MapKind::HeightData))).unwrap();
-        assert_eq!(open(&p).unwrap().kind, Kind::Height { span_texels: Some(12.5) });
+        std::fs::write(
+            &p,
+            encode_gray16(2, 2, &[0.0, 0.25, 0.5, 1.0], &sample(MapKind::HeightData)),
+        )
+        .unwrap();
+        assert_eq!(
+            open(&p).unwrap().kind,
+            Kind::Height {
+                span_texels: Some(12.5)
+            }
+        );
     }
 
     #[test]
     fn a_parallax_map_is_refused_with_the_library_text() {
         let p = temp("parallax").join("x_parallax.png");
-        std::fs::write(&p, encode_gray16(2, 2, &[0.5; 4], &sample(MapKind::HeightData))).unwrap();
+        std::fs::write(
+            &p,
+            encode_gray16(2, 2, &[0.5; 4], &sample(MapKind::HeightData)),
+        )
+        .unwrap();
         assert_eq!(open(&p).err(), Some(BuildError::Parallax.to_string()));
     }
 

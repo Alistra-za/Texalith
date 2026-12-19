@@ -32,7 +32,11 @@ fn symbol_slopes(h: &[f64], w: usize, hgt: usize, wrap: bool) -> (Vec<f64>, Vec<
             .iter()
             .enumerate()
             .map(|(i, c)| {
-                let d = if along_x { symbol(i % n, n) } else { symbol(i / n, m) };
+                let d = if along_x {
+                    symbol(i % n, n)
+                } else {
+                    symbol(i / n, m)
+                };
                 C::new(-d * c.im, d * c.re) // j·d·c
             })
             .collect();
@@ -81,7 +85,11 @@ fn angles(s: &Slopes, (p, q): &(Vec<f64>, Vec<f64>)) -> (f64, f64) {
                 a[0] * b[1] - a[1] * b[0],
             ];
             let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-            cross[0].hypot(cross[1]).hypot(cross[2]).atan2(dot).to_degrees()
+            cross[0]
+                .hypot(cross[1])
+                .hypot(cross[2])
+                .atan2(dot)
+                .to_degrees()
         })
         .collect();
     let mean = ang.iter().sum::<f64>() / ang.len() as f64;
@@ -142,7 +150,9 @@ fn the_solves_own_symbol_round_trips_the_integrable_part() {
                     true => (2.0 * PI * x / w as f64, 2.0 * PI * y / h as f64),
                     false => (PI * (x + 0.5) / w as f64, PI * (y + 0.5) / h as f64),
                 };
-                (3.0 * u).cos() * (5.0 * v + 0.3).cos() + 0.5 * (11.0 * u + 1.0).sin() + 0.2 * (15.0 * v).cos()
+                (3.0 * u).cos() * (5.0 * v + 0.3).cos()
+                    + 0.5 * (11.0 * u + 1.0).sin()
+                    + 0.2 * (15.0 * v).cos()
             })
             .collect();
         let (p, q) = symbol_slopes(&hf, w, h, wrap);
@@ -204,8 +214,12 @@ fn montage(path: &std::path::Path, tiles: &[&[f32]], w: usize, h: usize) {
     for (t, v) in tiles.iter().enumerate() {
         for y in 0..tw {
             for x in 0..tw {
-                let (sx, sy) = ((512 - size / 2 + x / zoom) % w, (512 - size / 2 + y / zoom) % h);
-                img[y * width + t * (tw + gap) + x] = (v[sy * w + sx].clamp(0.0, 1.0) * 255.0).round() as u8;
+                let (sx, sy) = (
+                    (512 - size / 2 + x / zoom) % w,
+                    (512 - size / 2 + y / zoom) % h,
+                );
+                img[y * width + t * (tw + gap) + x] =
+                    (v[sy * w + sx].clamp(0.0, 1.0) * 255.0).round() as u8;
             }
         }
     }
@@ -225,11 +239,15 @@ fn measure() {
     };
     for (name, wrap, k) in SETS {
         let base = format!(r"{ACG}\{name}\{name}_1K-PNG_");
-        let n = image::open(format!("{base}NormalDX.png")).unwrap().to_rgba32f();
+        let n = image::open(format!("{base}NormalDX.png"))
+            .unwrap()
+            .to_rgba32f();
         let (w, h) = (n.width() as usize, n.height() as usize);
         let px: Vec<[f32; 4]> = n.pixels().map(|p| p.0).collect();
         let s = super::slopes(&px, w as u32, h as u32, false);
-        let disp = image::open(format!("{base}Displacement.png")).unwrap().to_luma32f();
+        let disp = image::open(format!("{base}Displacement.png"))
+            .unwrap()
+            .to_luma32f();
         assert_eq!((disp.width() as usize, disp.height() as usize), (w, h));
         let mut truth: Vec<f64> = disp.pixels().map(|p| f64::from(p.0[0]) * k).collect();
         let mean = truth.iter().sum::<f64>() / truth.len() as f64;
@@ -256,20 +274,47 @@ fn measure() {
                 ));
                 curv.push(curvature_with(&s, wrap, relief, fixed));
             }
-            let d = curv[0].iter().zip(&curv[1]).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-            say(format!("relief {relief}: curvature max |fixed - unfixed| {d:.2e}"));
+            let d = curv[0]
+                .iter()
+                .zip(&curv[1])
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            say(format!(
+                "relief {relief}: curvature max |fixed - unfixed| {d:.2e}"
+            ));
         }
         let o = AoOpts::default();
-        let (h0, h1) = (solve_with(&s, wrap, 0.3, false), solve_with(&s, wrap, 0.3, true));
+        let (h0, h1) = (
+            solve_with(&s, wrap, 0.3, false),
+            solve_with(&s, wrap, 0.3, true),
+        );
         let no = AtomicBool::new(false);
         let (wu, hu) = (w as u32, h as u32);
         let variants: Vec<(&str, Vec<f32>)> = vec![
-            ("A0 Tessalith's march (the normal's slopes), unfixed solve", march_with(&h0, &s, wrap, &o, BIAS, 0.0)),
-            ("A1 Tessalith's march, fixed solve", march_with(&h1, &s, wrap, &o, BIAS, 0.0)),
-            ("B fixed solve, its own central slopes (Texalith's march, Python form)", march(&h1, wu, hu, wrap, &o, &no).unwrap()),
-            ("C true height, its own central slopes", march(&truth, wu, hu, wrap, &o, &no).unwrap()),
-            ("D true height, the normal's slopes", march_with(&truth, &s, wrap, &o, BIAS, 0.0)),
-            ("E A1 with radii at least 1 texel", march_with(&h1, &s, wrap, &o, BIAS, 1.0)),
+            (
+                "A0 Tessalith's march (the normal's slopes), unfixed solve",
+                march_with(&h0, &s, wrap, &o, BIAS, 0.0),
+            ),
+            (
+                "A1 Tessalith's march, fixed solve",
+                march_with(&h1, &s, wrap, &o, BIAS, 0.0),
+            ),
+            (
+                "B fixed solve, its own central slopes (Texalith's march, Python form)",
+                march(&h1, wu, hu, wrap, &o, &no).unwrap(),
+            ),
+            (
+                "C true height, its own central slopes",
+                march(&truth, wu, hu, wrap, &o, &no).unwrap(),
+            ),
+            (
+                "D true height, the normal's slopes",
+                march_with(&truth, &s, wrap, &o, BIAS, 0.0),
+            ),
+            (
+                "E A1 with radii at least 1 texel",
+                march_with(&h1, &s, wrap, &o, BIAS, 1.0),
+            ),
             ("F A1 with bias 0", march_with(&h1, &s, wrap, &o, 0.0, 0.0)),
         ];
         // C, the true height with its own slopes, is the bake-off's AO reference.
@@ -278,7 +323,12 @@ fn measure() {
             let v: Vec<f64> = ao.iter().map(|&a| f64::from(a)).collect();
             let l = line(&v, w, h);
             let m = v.iter().sum::<f64>() / v.len() as f64;
-            let mae = ao.iter().zip(reference).map(|(a, b)| f64::from((a - b).abs())).sum::<f64>() / v.len() as f64;
+            let mae = ao
+                .iter()
+                .zip(reference)
+                .map(|(a, b)| f64::from((a - b).abs()))
+                .sum::<f64>()
+                / v.len() as f64;
             say(format!(
                 "AO {tag}: dots {:.4}, line {:.2} / {:.2}, mean {m:.3}, MAE vs C {mae:.4}",
                 dots(ao, w, h),

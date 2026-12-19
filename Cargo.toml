@@ -4,20 +4,21 @@ version = "0.1.1"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false
-rust-version = "1.95"
+rust-version = "1.100"
+default-run = "texalith"
 
 [workspace]
 
 [dependencies]
-# Tessalith's crates at one pinned commit, the last of 2.1. The three revs must be the same. Texalith does not build against Tessalith 3.0 yet.
-render3d = { git = "https://github.com/Alistra-za/Tessalith", rev = "10877c467f0d515dd8c89439f2671310a9827d32" }
-nif = { git = "https://github.com/Alistra-za/Tessalith", rev = "10877c467f0d515dd8c89439f2671310a9827d32" }
+# Tessalith's crates at one commit of its main branch (3.6.0, after v3.5.0). Every rev in this file is the same (tests/manifest.rs).
+render3d = { git = "https://github.com/Alistra-za/Tessalith", rev = "d982a2265dfb3f6467693042df32d9a874b633e5" }
+nif = { git = "https://github.com/Alistra-za/Tessalith", rev = "d982a2265dfb3f6467693042df32d9a874b633e5" }
+# load_image, Rgba32F, pot_dims, the DDS writer, the colour curves and the cube maths. No C or C++ code.
+texcore = { git = "https://github.com/Alistra-za/Tessalith", rev = "d982a2265dfb3f6467693042df32d9a874b633e5", features = ["load"] }
 # shortcut: egui's default fonts, swap for system fonts as Tessalith does when the UI needs wider glyph coverage.
 eframe = { version = "=0.36.2", default-features = false, features = ["accesskit", "default_fonts", "wgpu"] }
 # The from_normal FFT and AO march, as in Tessalith's engine.
 rayon = "1.12"
-# load_image, Rgba32F, pot_dims, write_atomic (report: "What Texalith still needs from engine").
-engine = { git = "https://github.com/Alistra-za/Tessalith", rev = "10877c467f0d515dd8c89439f2671310a9827d32" }
 # The marked 16-bit PNGs: png writes the iTXt chunk, which image cannot.
 png = "0.18"
 serde = { version = "1", features = ["derive"] }
@@ -25,13 +26,19 @@ serde_json = "1"
 sha2 = "0.10"
 # Open and folder dialogs, the version Tessalith pins.
 rfd = "=0.17.2"
+# Native CLI subcommands built into texalith.exe.
+clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]
 egui_kittest = "=0.36.2"
-# exr: the float files of the infinite-and-NaN tests. Tessalith's engine already builds image with it.
+# Only tests/cube_contract.rs: the _e.png strip through Tessalith's real engine. It builds the C++ encoders, so it is
+# kept out of [dependencies] (tests/manifest.rs).
+engine = { git = "https://github.com/Alistra-za/Tessalith", rev = "d982a2265dfb3f6467693042df32d9a874b633e5" }
+# exr: the float files of the infinite-and-NaN tests. texcore's load feature already builds image with it.
 image = { version = "0.25", default-features = false, features = ["png", "exr"] }
 
-# Same as Tessalith: encoders-sys is too slow without opt-level 3, and engine's encoders run in dev builds.
+# Same as Tessalith: the encoders are too slow without opt-level 3 (they run in tests/cube_contract.rs), and
+# texcore's per-texel helpers are called from Texalith's loops.
 [profile.dev]
 opt-level = 1
 debug = "line-tables-only"
@@ -40,6 +47,12 @@ debug = "line-tables-only"
 opt-level = 2
 
 [profile.dev.package.encoders-sys]
+opt-level = 3
+
+[profile.dev.package.bcenc]
+opt-level = 3
+
+[profile.dev.package.texcore]
 opt-level = 3
 
 [profile.release]

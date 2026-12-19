@@ -27,12 +27,17 @@ type H = Harness<'static, RoughTab>;
 
 fn column(ui: &mut egui::Ui, tab: &mut RoughTab) {
     tab.drain();
-    egui::Panel::left("column").resizable(false).exact_size(COLUMN_WIDTH).show(ui, |ui| tab.draw_column(ui));
+    egui::Panel::left("column")
+        .resizable(false)
+        .exact_size(COLUMN_WIDTH)
+        .show(ui, |ui| tab.draw_column(ui));
 }
 
 fn rig() -> H {
     let (jobs, replies) = worker::spawn(|| {});
-    Harness::builder().with_size(egui::vec2(1280.0, 900.0)).build_ui_state(column, RoughTab::new(jobs, replies))
+    Harness::builder()
+        .with_size(egui::vec2(1280.0, 900.0))
+        .build_ui_state(column, RoughTab::new(jobs, replies))
 }
 
 /// The other ends of a column that has no worker.
@@ -44,8 +49,16 @@ struct Fake {
 fn rig_fake() -> (H, Fake) {
     let (job_tx, job_rx) = channel();
     let (reply_tx, reply_rx) = channel();
-    let h = Harness::builder().with_size(egui::vec2(1280.0, 900.0)).build_ui_state(column, RoughTab::new(job_tx, reply_rx));
-    (h, Fake { jobs: job_rx, replies: reply_tx })
+    let h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 900.0))
+        .build_ui_state(column, RoughTab::new(job_tx, reply_rx));
+    (
+        h,
+        Fake {
+            jobs: job_rx,
+            replies: reply_tx,
+        },
+    )
 }
 
 fn temp(name: &str) -> PathBuf {
@@ -58,9 +71,11 @@ fn temp(name: &str) -> PathBuf {
 /// A `w` x `h` 16-bit RGBA PNG from `f` (0..1 per channel).
 fn png_sized(dir: &Path, name: &str, w: u32, h: u32, f: impl Fn(u32, u32) -> [f32; 4]) -> PathBuf {
     let p = dir.join(name);
-    image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_fn(w, h, |x, y| image::Rgba(f(x, y).map(|v| (v * 65535.0).round() as u16)))
-        .save(&p)
-        .unwrap();
+    image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_fn(w, h, |x, y| {
+        image::Rgba(f(x, y).map(|v| (v * 65535.0).round() as u16))
+    })
+    .save(&p)
+    .unwrap();
     p
 }
 
@@ -73,7 +88,11 @@ fn crc32(data: &[u8]) -> u32 {
     for &b in data {
         c ^= u32::from(b);
         for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
     }
     !c
@@ -95,14 +114,29 @@ fn png_claiming(dir: &Path, name: &str, w: u32, h: u32) -> PathBuf {
 
 /// An albedo that is brighter to the right.
 fn gradient(dir: &Path, name: &str) -> PathBuf {
-    png(dir, name, |x, _| [0.2 + 0.04 * x as f32, 0.2 + 0.04 * x as f32, 0.2 + 0.04 * x as f32, 1.0])
+    png(dir, name, |x, _| {
+        [
+            0.2 + 0.04 * x as f32,
+            0.2 + 0.04 * x as f32,
+            0.2 + 0.04 * x as f32,
+            1.0,
+        ]
+    })
 }
 
 /// A 64 x 64 normal with waves in it.
 fn normal(dir: &Path, name: &str) -> PathBuf {
     png_sized(dir, name, 64, 64, |x, y| {
-        let (u, v) = (x as f32 * std::f32::consts::TAU / 64.0, y as f32 * std::f32::consts::TAU / 64.0);
-        [0.5 + 0.2 * (2.0 * u).cos(), 0.5 + 0.2 * (3.0 * v).cos(), 0.9, 1.0]
+        let (u, v) = (
+            x as f32 * std::f32::consts::TAU / 64.0,
+            y as f32 * std::f32::consts::TAU / 64.0,
+        );
+        [
+            0.5 + 0.2 * (2.0 * u).cos(),
+            0.5 + 0.2 * (3.0 * v).cos(),
+            0.9,
+            1.0,
+        ]
     })
 }
 
@@ -111,7 +145,10 @@ fn settle(h: &mut H) {
     for _ in 0..3000 {
         h.run_steps(1);
         let t = h.state();
-        let done = t.jobs_sent == 0 || t.outputs.as_ref().is_some_and(|o| o.id == t.jobs_sent && !o.draft);
+        let done = t.jobs_sent == 0
+            || t.outputs
+                .as_ref()
+                .is_some_and(|o| o.id == t.jobs_sent && !o.draft);
         if !t.busy() && done {
             h.run_steps(2);
             return;
@@ -154,7 +191,8 @@ fn open_fake(h: &mut H, p: &Path) {
 }
 
 fn press(h: &mut H, label: &str) {
-    h.get_by_role_and_label(Role::Button, label).click_accesskit();
+    h.get_by_role_and_label(Role::Button, label)
+        .click_accesskit();
     h.run_steps(2);
     let start = std::time::Instant::now();
     while h.state().saving.is_some() {
@@ -170,7 +208,9 @@ fn shown(h: &H, text: &str) -> bool {
 }
 
 fn off(h: &H, role: Role, label: &str) -> bool {
-    h.get_by_role_and_label(role, label).accesskit_node().is_disabled()
+    h.get_by_role_and_label(role, label)
+        .accesskit_node()
+        .is_disabled()
 }
 
 fn out(h: &H) -> Arc<Output> {
@@ -194,19 +234,32 @@ fn err(h: &H) -> String {
 }
 
 fn albedo_name(t: &RoughTab) -> Option<String> {
-    t.albedo.as_ref().map(|(s, _)| s.path.file_name().unwrap().to_string_lossy().into_owned())
+    t.albedo
+        .as_ref()
+        .map(|(s, _)| s.path.file_name().unwrap().to_string_lossy().into_owned())
 }
 
 /// An output a worker could have sent for a 16 x 16 albedo with one layer.
 fn fake_output(id: u64, draft: bool) -> Reply {
-    let prepared = Prepared { size: (16, 16), wrap: true, signals: Default::default(), lab: vec![], has_normal: false, report: None };
+    let prepared = Prepared {
+        size: (16, 16),
+        wrap: true,
+        signals: Default::default(),
+        lab: Default::default(),
+        has_normal: false,
+        report: None,
+    };
     Reply::Done(Box::new(Output {
         id,
         draft,
         prepared: Arc::new(prepared),
         settings: Settings::default(),
         flat: [false; 5],
-        rough: Gray { width: 16, height: 16, px: vec![0.6; 256] },
+        rough: Gray {
+            width: 16,
+            height: 16,
+            px: vec![0.6; 256],
+        },
         mean: 0.6,
         p05: 0.6,
         p95: 0.6,
@@ -237,7 +290,10 @@ fn an_albedo_gives_a_flat_map_at_0_6() {
     let o = out(&h);
     assert_eq!((o.rough.width, o.rough.height), (16, 16));
     assert!(o.rough.px.iter().all(|&v| v == 0.6));
-    assert!(shown(&h, "Mean 0.60. 90 % of the map is between 0.60 and 0.60."));
+    assert!(shown(
+        &h,
+        "Mean 0.60. 90 % of the map is between 0.60 and 0.60."
+    ));
     assert_eq!(h.state().layers.len(), 1);
     assert!(shown(&h, "Layer 1: Whole texture"));
     assert!(shown(&h, "16 × 16"));
@@ -252,9 +308,15 @@ fn the_normal_beside_the_albedo_is_read() {
     let n = normal(&d, "rock_n.png");
     let mut h = rig();
     open(&mut h, &a);
-    assert_eq!(h.state().normal.as_ref().map(|(s, _)| s.path.clone()), Some(n));
+    assert_eq!(
+        h.state().normal.as_ref().map(|(s, _)| s.path.clone()),
+        Some(n)
+    );
     assert!(out(&h).prepared.has_normal);
-    assert!(h.query_by_label_contains("Green: ").is_some(), "the green that was used is said");
+    assert!(
+        h.query_by_label_contains("Green: ").is_some(),
+        "the green that was used is said"
+    );
     assert!(shown(&h, "rock_n.png"));
     assert!(!shown(&h, NEEDS_NORMAL));
     // Clearing it makes the map again without one.
@@ -282,8 +344,13 @@ fn rows_without_a_signal_are_off() {
     // One flat colour has nothing to read at all.
     let e = temp("off-flat");
     open(&mut h, &png(&e, "plain.png", |_, _| [0.4, 0.3, 0.2, 1.0]));
-    assert!(shown(&h, "This texture has no range in Brightness, Fine detail."));
-    assert!(off(&h, Role::Slider, "Layer 1 brightness") && off(&h, Role::Slider, "Layer 1 fine detail"));
+    assert!(shown(
+        &h,
+        "This texture has no range in Brightness, Fine detail."
+    ));
+    assert!(
+        off(&h, Role::Slider, "Layer 1 brightness") && off(&h, Role::Slider, "Layer 1 fine detail")
+    );
     assert!(!off(&h, Role::Slider, "Layer 1 base"));
     // With a normal the three shape rows are on.
     let f = temp("off-normal");
@@ -338,10 +405,15 @@ fn a_held_slider_shows_a_draft_and_save_waits_for_the_full_map() {
     open_fake(&mut h, &gradient(&d, "rock.png"));
     let first = sent(&fake);
     assert_eq!((first.len(), first[0].draft), (1, false));
-    fake.replies.send(fake_output(h.state().jobs_sent, false)).unwrap();
+    fake.replies
+        .send(fake_output(h.state().jobs_sent, false))
+        .unwrap();
     h.run_steps(2);
     assert!(!off(&h, Role::Button, "Save"));
-    let c = h.get_by_role_and_label(Role::Slider, "Layer 1 base").rect().center();
+    let c = h
+        .get_by_role_and_label(Role::Slider, "Layer 1 base")
+        .rect()
+        .center();
     h.hover_at(c);
     h.step();
     h.drag_at(c);
@@ -349,9 +421,14 @@ fn a_held_slider_shows_a_draft_and_save_waits_for_the_full_map() {
     h.hover_at(c + egui::vec2(30.0, 0.0));
     h.run_steps(2);
     let during = sent(&fake);
-    assert!(during.iter().any(|j| j.draft), "a draft while the slider is held");
+    assert!(
+        during.iter().any(|j| j.draft),
+        "a draft while the slider is held"
+    );
     // A draft for the newest job is shown, and it is not for saving.
-    fake.replies.send(fake_output(h.state().jobs_sent, true)).unwrap();
+    fake.replies
+        .send(fake_output(h.state().jobs_sent, true))
+        .unwrap();
     h.run_steps(1);
     assert!(out(&h).draft);
     assert!(off(&h, Role::Button, "Save"));
@@ -361,8 +438,13 @@ fn a_held_slider_shows_a_draft_and_save_waits_for_the_full_map() {
     assert!(!last.draft);
     assert_eq!(last.layers[0].set.base, h.state().layers[0].set.base);
     assert!(last.layers[0].set.base > 0.6);
-    assert!(off(&h, Role::Button, "Save"), "the full map is not here yet");
-    fake.replies.send(fake_output(h.state().jobs_sent, false)).unwrap();
+    assert!(
+        off(&h, Role::Button, "Save"),
+        "the full map is not here yet"
+    );
+    fake.replies
+        .send(fake_output(h.state().jobs_sent, false))
+        .unwrap();
     h.run_steps(2);
     assert!(!off(&h, Role::Button, "Save"));
     assert!(sent(&fake).is_empty(), "the full map asks for nothing more");
@@ -385,8 +467,15 @@ fn save_writes_the_marked_png() {
     assert_eq!(m.settings["edges"], "repeats");
     assert!(m.settings["normal"].is_null());
     let px = image::open(&saved).unwrap().to_luma16();
-    assert_eq!((px.width(), px.height(), px.get_pixel(0, 0).0[0]), (16, 16, 39321));
-    assert!(matches!(&h.state().status, Some(Ok(s)) if s.starts_with("Saved rock_roughness.png to ")), "{:?}", h.state().status);
+    assert_eq!(
+        (px.width(), px.height(), px.get_pixel(0, 0).0[0]),
+        (16, 16, 39321)
+    );
+    assert!(
+        matches!(&h.state().status, Some(Ok(s)) if s.starts_with("Saved rock_roughness.png to ")),
+        "{:?}",
+        h.state().status
+    );
 }
 
 #[test]
@@ -420,7 +509,10 @@ fn an_msn_normal_is_refused() {
     let before = out(&h).id;
     let (ctx, msn) = (h.ctx.clone(), normal(&d, "x_msn.png"));
     h.state_mut().fill(Place::Normal, msn, &ctx);
-    assert!(!h.state().busy(), "refused by its name, before anything is read");
+    assert!(
+        !h.state().busy(),
+        "refused by its name, before anything is read"
+    );
     settle(&mut h);
     assert_eq!(err(&h), "x_msn.png is a model-space normal (_msn); the Roughness tab reads tangent-space normals only.");
     assert!(h.state().normal.is_none());
@@ -432,10 +524,18 @@ fn a_normal_of_another_shape_says_it_is_stretched() {
     let d = temp("stretched");
     let mut h = rig();
     open(&mut h, &gradient(&d, "rock.png"));
-    fill(&mut h, Place::Normal, &png_sized(&d, "wide.png", 32, 16, |_, _| [0.5, 0.5, 1.0, 1.0]));
+    fill(
+        &mut h,
+        Place::Normal,
+        &png_sized(&d, "wide.png", 32, 16, |_, _| [0.5, 0.5, 1.0, 1.0]),
+    );
     assert!(h.state().normal.is_some());
     assert!(shown(&h, STRETCHED));
-    fill(&mut h, Place::Normal, &png_sized(&d, "square.png", 32, 32, |_, _| [0.5, 0.5, 1.0, 1.0]));
+    fill(
+        &mut h,
+        Place::Normal,
+        &png_sized(&d, "square.png", 32, 32, |_, _| [0.5, 0.5, 1.0, 1.0]),
+    );
     assert!(!shown(&h, STRETCHED));
 }
 
@@ -444,8 +544,17 @@ fn a_second_albedo_drops_the_first_ones_result() {
     // The first set is large enough that its job is still running when the second albedo lands. The second has a
     // normal beside it, so its own first job waits: nothing but the first one's reply could show in between.
     let (da, db) = (temp("second-a"), temp("second-b"));
-    let a = png_sized(&da, "rock.png", 1024, 1024, |x, y| [(x % 97) as f32 / 97.0, (y % 89) as f32 / 89.0, 0.5, 1.0]);
-    png_sized(&da, "rock_n.png", 1024, 1024, |x, y| [0.5 + 0.2 * (x as f32 / 9.0).cos(), 0.5 + 0.2 * (y as f32 / 7.0).cos(), 0.9, 1.0]);
+    let a = png_sized(&da, "rock.png", 1024, 1024, |x, y| {
+        [(x % 97) as f32 / 97.0, (y % 89) as f32 / 89.0, 0.5, 1.0]
+    });
+    png_sized(&da, "rock_n.png", 1024, 1024, |x, y| {
+        [
+            0.5 + 0.2 * (x as f32 / 9.0).cos(),
+            0.5 + 0.2 * (y as f32 / 7.0).cos(),
+            0.9,
+            1.0,
+        ]
+    });
     let b = gradient(&db, "moss.png");
     normal(&db, "moss_n.png");
     let mut h = rig();
@@ -459,7 +568,11 @@ fn a_second_albedo_drops_the_first_ones_result() {
         let t = h.state();
         if albedo_name(t).as_deref() == Some("moss.png") {
             if let Some(o) = &t.outputs {
-                assert_eq!(o.prepared.size, (16, 16), "the first albedo's map showed on the second");
+                assert_eq!(
+                    o.prepared.size,
+                    (16, 16),
+                    "the first albedo's map showed on the second"
+                );
             }
             if !accepted {
                 accepted = true;
@@ -491,14 +604,25 @@ fn a_new_albedo_resets_the_recipe() {
     open(&mut h, &gradient(&d, "rock.png"));
     {
         let t = h.state_mut();
-        (t.layers[0].set.base, t.soften, t.lowest, t.highest, t.edges) = (0.2, 3.0, 0.1, 0.9, Edges::DoesNotRepeat);
+        (t.layers[0].set.base, t.soften, t.lowest, t.highest, t.edges) =
+            (0.2, 3.0, 0.1, 0.9, Edges::DoesNotRepeat);
     }
     settle(&mut h);
     assert!(!out(&h).prepared.wrap);
     let e = temp("reset-other");
     open(&mut h, &gradient(&e, "moss.png"));
     let t = h.state();
-    assert_eq!((t.layers.len(), t.layers[0].set.base, t.soften, t.lowest, t.highest, t.edges), (1, 0.6, 0.0, 0.0, 1.0, Edges::Repeats));
+    assert_eq!(
+        (
+            t.layers.len(),
+            t.layers[0].set.base,
+            t.soften,
+            t.lowest,
+            t.highest,
+            t.edges
+        ),
+        (1, 0.6, 0.0, 0.0, 1.0, Edges::Repeats)
+    );
     assert_eq!(t.folder.as_deref(), Some(e.as_path()));
     assert!(out(&h).prepared.wrap && out(&h).rough.px.iter().all(|&v| v == 0.6));
 }
@@ -532,7 +656,11 @@ fn an_open_with_a_normal_beside_it_sends_one_job() {
     let jobs = sent(&fake);
     assert_eq!(jobs.len(), 1);
     assert!(jobs[0].normal.is_none());
-    assert!(err(&h).starts_with("Could not read bark_n.png"), "{}", err(&h));
+    assert!(
+        err(&h).starts_with("Could not read bark_n.png"),
+        "{}",
+        err(&h)
+    );
 }
 
 #[test]
@@ -542,7 +670,9 @@ fn the_column_says_it_is_working_until_the_first_map() {
     open_fake(&mut h, &gradient(&d, "rock.png"));
     assert!(shown(&h, WORKING));
     assert!(off(&h, Role::Button, "Save"));
-    fake.replies.send(fake_output(h.state().jobs_sent, false)).unwrap();
+    fake.replies
+        .send(fake_output(h.state().jobs_sent, false))
+        .unwrap();
     h.run_steps(2);
     assert!(!shown(&h, WORKING));
     // A later job is not the first map: the old one stays on screen while it runs.
@@ -553,12 +683,24 @@ fn the_column_says_it_is_working_until_the_first_map() {
 
 /// A 16 x 16 albedo: the left half red, the right half blue.
 fn halves(dir: &Path) -> PathBuf {
-    png(dir, "rock.png", |x, _| if x < 8 { [0.8, 0.2, 0.2, 1.0] } else { [0.2, 0.2, 0.8, 1.0] })
+    png(dir, "rock.png", |x, _| {
+        if x < 8 {
+            [0.8, 0.2, 0.2, 1.0]
+        } else {
+            [0.2, 0.2, 0.8, 1.0]
+        }
+    })
 }
 
 /// A mask that is white on the left half.
 fn left(dir: &Path, name: &str) -> PathBuf {
-    png(dir, name, |x, _| if x < 8 { [1.0; 4] } else { [0.0, 0.0, 0.0, 1.0] })
+    png(dir, name, |x, _| {
+        if x < 8 {
+            [1.0; 4]
+        } else {
+            [0.0, 0.0, 0.0, 1.0]
+        }
+    })
 }
 
 /// The map at texel (`x`, 8).
@@ -571,7 +713,13 @@ fn uids(h: &H) -> Vec<u64> {
 }
 
 fn layer_mut(h: &mut H, uid: u64) -> &mut texalith::rough::Layer {
-    &mut h.state_mut().layers.iter_mut().find(|l| l.uid == uid).expect("the layer").set
+    &mut h
+        .state_mut()
+        .layers
+        .iter_mut()
+        .find(|l| l.uid == uid)
+        .expect("the layer")
+        .set
 }
 
 /// `halves` open with the bottom layer at Base 0.2.
@@ -588,7 +736,14 @@ fn two_materials(name: &str) -> (H, PathBuf) {
 fn red_layer(h: &mut H) -> u64 {
     let uid = h.state_mut().add_colour_layer();
     let l = layer_mut(h, uid);
-    (l.base, l.mask) = (0.9, Mask::Colour { rgb: [0.8, 0.2, 0.2], tolerance: 10.0, softness: 0.0 });
+    (l.base, l.mask) = (
+        0.9,
+        Mask::Colour {
+            rgb: [0.8, 0.2, 0.2],
+            tolerance: 10.0,
+            softness: 0.0,
+        },
+    );
     settle(h);
     uid
 }
@@ -613,7 +768,17 @@ fn a_new_layer_goes_on_top_and_changes_nothing() {
     settle(&mut h);
     assert_eq!(uids(&h), [uid, bottom]);
     let top = h.state().layers[0].set.clone();
-    assert_eq!((top.base, top.mask), (0.3, Mask::Colour { rgb: [0.5, 0.5, 0.5], tolerance: 10.0, softness: 10.0 }));
+    assert_eq!(
+        (top.base, top.mask),
+        (
+            0.3,
+            Mask::Colour {
+                rgb: [0.5, 0.5, 0.5],
+                tolerance: 10.0,
+                softness: 10.0
+            }
+        )
+    );
     assert_eq!(h.state().jobs_sent, sent + 1, "the new layer is mixed");
     assert!(out(&h).rough.px.iter().all(|&v| v == 0.3));
     assert!(shown(&h, "Layer 1: Colour") && shown(&h, "Layer 2: Whole texture"));
@@ -621,7 +786,13 @@ fn a_new_layer_goes_on_top_and_changes_nothing() {
     let image = h.state_mut().add_image_layer();
     settle(&mut h);
     assert_eq!(uids(&h), [image, uid, bottom]);
-    assert_eq!(h.state().layers[0].set.mask, Mask::Image { invert: false, metal: false });
+    assert_eq!(
+        h.state().layers[0].set.mask,
+        Mask::Image {
+            invert: false,
+            metal: false
+        }
+    );
     assert!(shown(&h, "Layer 1: Mask image") && shown(&h, "No mask"));
     assert!(out(&h).rough.px.iter().all(|&v| v == 0.3));
 }
@@ -648,12 +819,21 @@ fn a_colour_layer_covers_its_colour() {
     red_layer(&mut h);
     assert_eq!((at(&h, 2), at(&h, 13)), (0.9, 0.2));
     // Its rows are there under their own names.
-    for row in ["Layer 1 tolerance", "Layer 1 softness", "Layer 1 base", "Layer 2 base"] {
+    for row in [
+        "Layer 1 tolerance",
+        "Layer 1 softness",
+        "Layer 1 base",
+        "Layer 2 base",
+    ] {
         h.get_by_role_and_label(Role::Slider, row);
     }
     h.get_by_label("Colour of layer 1");
     // Showing the colour does not round it to 8 bits: a colour picked from the 2D view stays as picked.
-    let picked = Mask::Colour { rgb: [0.8003, 0.2001, 0.1999], tolerance: 10.0, softness: 0.0 };
+    let picked = Mask::Colour {
+        rgb: [0.8003, 0.2001, 0.1999],
+        tolerance: 10.0,
+        softness: 0.0,
+    };
     h.state_mut().layers[0].set.mask = picked.clone();
     settle(&mut h);
     assert_eq!(h.state().layers[0].set.mask, picked);
@@ -665,10 +845,17 @@ fn an_image_layer_covers_the_white_of_its_mask_and_invert_swaps_it() {
     let uid = image_layer(&mut h, &left(&d, "mask.png"));
     assert_eq!((at(&h, 2), at(&h, 13)), (0.9, 0.2));
     assert!(shown(&h, "mask.png"));
-    h.get_by_role_and_label(Role::CheckBox, "Invert mask of layer 1").click_accesskit();
+    h.get_by_role_and_label(Role::CheckBox, "Invert mask of layer 1")
+        .click_accesskit();
     h.run_steps(2);
     settle(&mut h);
-    assert_eq!(h.state().layers[0].set.mask, Mask::Image { invert: true, metal: false });
+    assert_eq!(
+        h.state().layers[0].set.mask,
+        Mask::Image {
+            invert: true,
+            metal: false
+        }
+    );
     assert_eq!((at(&h, 2), at(&h, 13)), (0.2, 0.9));
     // A mask that cannot be read leaves the layer's mask as it was and says so.
     let broken = d.join("broken.png");
@@ -684,8 +871,12 @@ fn the_bottom_layer_has_no_remove_or_move_buttons() {
     let (mut h, _d) = two_materials("bottom");
     red_layer(&mut h);
     h.get_by_role_and_label(Role::Button, "Remove layer 1");
-    assert!(h.query_by_role_and_label(Role::Button, "Remove layer 2").is_none());
-    assert!(h.query_by_role_and_label(Role::Button, "Move layer 2 up").is_none());
+    assert!(h
+        .query_by_role_and_label(Role::Button, "Remove layer 2")
+        .is_none());
+    assert!(h
+        .query_by_role_and_label(Role::Button, "Move layer 2 up")
+        .is_none());
     assert!(h.query_by_label("Drag layer 2").is_none());
     assert!(off(&h, Role::Button, "Move layer 1 down") && off(&h, Role::Button, "Move layer 1 up"));
     let before = uids(&h);
@@ -736,15 +927,24 @@ fn layers_above_the_bottom_reorder() {
     drag(&mut h, 2, top);
     assert_eq!(uids(&h), [b, a, bottom]);
     // Nothing goes below the bottom layer: a release under it is no drop.
-    let below = h.get_by_role_and_label(Role::Button, "Add layer").rect().center();
+    let below = h
+        .get_by_role_and_label(Role::Button, "Add layer")
+        .rect()
+        .center();
     assert!(below.y < 2400.0, "the whole list is in view");
     drag(&mut h, 1, below);
     assert_eq!(uids(&h), [b, a, bottom]);
-    let on_bottom = h.get_by_role_and_label(Role::Slider, "Layer 3 base").rect().center();
+    let on_bottom = h
+        .get_by_role_and_label(Role::Slider, "Layer 3 base")
+        .rect()
+        .center();
     drag(&mut h, 1, on_bottom);
     assert_eq!(uids(&h), [b, a, bottom]);
     // The lowest place there is: just above the bottom layer.
-    let last = h.get_by_role_and_label(Role::Slider, "Layer 2 crevices").rect().center();
+    let last = h
+        .get_by_role_and_label(Role::Slider, "Layer 2 crevices")
+        .rect()
+        .center();
     drag(&mut h, 1, last);
     assert_eq!(uids(&h), [a, b, bottom]);
 }
@@ -786,14 +986,31 @@ fn save_records_every_layer_and_takes_a_free_name() {
     image_layer(&mut h, &mask);
     red_layer(&mut h);
     press(&mut h, "Save");
-    assert_eq!(std::fs::read(&mask).unwrap(), before, "the mask file is not written over");
-    let m = marker::read(&std::fs::read(d.join("rock_roughness1.png")).expect("the numbered file")).expect("a marker");
+    assert_eq!(
+        std::fs::read(&mask).unwrap(),
+        before,
+        "the mask file is not written over"
+    );
+    let m = marker::read(&std::fs::read(d.join("rock_roughness1.png")).expect("the numbered file"))
+        .expect("a marker");
     let layers = m.settings["layers"].as_array().expect("a layer list");
-    let kinds: Vec<&str> = layers.iter().map(|l| l["mask"]["kind"].as_str().unwrap()).collect();
+    let kinds: Vec<&str> = layers
+        .iter()
+        .map(|l| l["mask"]["kind"].as_str().unwrap())
+        .collect();
     assert_eq!(kinds, ["colour", "image", "whole"]);
-    assert_eq!(PathBuf::from(layers[1]["mask"]["file"]["path"].as_str().unwrap()), mask);
-    assert_eq!(layers[1]["mask"]["file"]["sha256"].as_str().unwrap().len(), 64);
-    assert_eq!((&layers[0]["base"], &layers[2]["base"]), (&serde_json::json!(0.9), &serde_json::json!(0.2)));
+    assert_eq!(
+        PathBuf::from(layers[1]["mask"]["file"]["path"].as_str().unwrap()),
+        mask
+    );
+    assert_eq!(
+        layers[1]["mask"]["file"]["sha256"].as_str().unwrap().len(),
+        64
+    );
+    assert_eq!(
+        (&layers[0]["base"], &layers[2]["base"]),
+        (&serde_json::json!(0.9), &serde_json::json!(0.2))
+    );
     assert_eq!(layers[0]["mask"]["softness"], 0.0);
 }
 
@@ -801,9 +1018,12 @@ fn save_records_every_layer_and_takes_a_free_name() {
 fn the_metal_tick_reaches_the_preview() {
     let (mut h, d) = two_materials("metal");
     image_layer(&mut h, &left(&d, "mask.png"));
-    let green = |h: &H, x: usize| out(h).preview.as_ref().expect("packed maps")["r"][148 + 4 * (8 * 16 + x) + 1];
+    let green = |h: &H, x: usize| {
+        out(h).preview.as_ref().expect("packed maps")["r"][148 + 4 * (8 * 16 + x) + 1]
+    };
     assert_eq!((green(&h, 2), green(&h, 13)), (0, 0));
-    h.get_by_role_and_label(Role::CheckBox, "Show layer 1 as metal in the preview").click_accesskit();
+    h.get_by_role_and_label(Role::CheckBox, "Show layer 1 as metal in the preview")
+        .click_accesskit();
     h.run_steps(2);
     settle(&mut h);
     assert_eq!((green(&h, 2), green(&h, 13)), (255, 0));
@@ -819,7 +1039,9 @@ fn both(ui: &mut egui::Ui, tab: &mut RoughTab) {
 /// The column with the 2D view beside it.
 fn rig_centre() -> H {
     let (jobs, replies) = worker::spawn(|| {});
-    Harness::builder().with_size(egui::vec2(1280.0, 900.0)).build_ui_state(both, RoughTab::new(jobs, replies))
+    Harness::builder()
+        .with_size(egui::vec2(1280.0, 900.0))
+        .build_ui_state(both, RoughTab::new(jobs, replies))
 }
 
 /// `halves` open beside the 2D view, with one colour layer on top.
@@ -843,7 +1065,10 @@ fn click_at(h: &mut H, pos: egui::Pos2) {
 
 /// The images the 2D view shows under `name`.
 fn images(h: &H, name: &str) -> Vec<egui::Rect> {
-    h.query_all_by_label(name).filter(|n| n.accesskit_node().role() == Role::Image).map(|n| n.rect()).collect()
+    h.query_all_by_label(name)
+        .filter(|n| n.accesskit_node().role() == Role::Image)
+        .map(|n| n.rect())
+        .collect()
 }
 
 fn colour(h: &H, i: usize) -> [f32; 3] {
@@ -862,33 +1087,69 @@ fn a_pick_on_the_red_half_masks_that_half() {
     assert!(h.state_mut().take_flat());
     assert!(!h.state_mut().take_flat(), "asked once");
     assert_eq!(h.state().picking, Some(uid));
-    assert!(shown(&h, "Click the albedo to pick the colour for layer 1."));
+    assert!(shown(
+        &h,
+        "Click the albedo to pick the colour for layer 1."
+    ));
     // The albedo is shown for the pick, whatever the Map box says.
     assert_eq!(h.state().show, Show::Roughness);
     let r = images(&h, "Albedo")[0];
-    click_at(&mut h, egui::pos2(r.left() + r.width() * 0.25, r.center().y));
+    click_at(
+        &mut h,
+        egui::pos2(r.left() + r.width() * 0.25, r.center().y),
+    );
     let rgb = colour(&h, 0);
-    assert!(rgb.iter().zip([0.8, 0.2, 0.2]).all(|(a, b)| (a - b).abs() < 0.01), "{rgb:?}");
+    assert!(
+        rgb.iter()
+            .zip([0.8, 0.2, 0.2])
+            .all(|(a, b)| (a - b).abs() < 0.01),
+        "{rgb:?}"
+    );
     assert_eq!(h.state().picking, None);
     assert_eq!(h.state().show, Show::Mask(uid));
     settle(&mut h);
     let o = out(&h);
-    let mask = o.masks.iter().find(|(u, _)| *u == uid).and_then(|(_, m)| m.clone()).expect("the layer's mask");
-    assert!(mask[8 * 16 + 2] > 0.99 && mask[8 * 16 + 13] < 0.01, "{} {}", mask[8 * 16 + 2], mask[8 * 16 + 13]);
+    let mask = o
+        .masks
+        .iter()
+        .find(|(u, _)| *u == uid)
+        .and_then(|(_, m)| m.clone())
+        .expect("the layer's mask");
+    assert!(
+        mask[8 * 16 + 2] > 0.99 && mask[8 * 16 + 13] < 0.01,
+        "{} {}",
+        mask[8 * 16 + 2],
+        mask[8 * 16 + 13]
+    );
     assert_eq!(images(&h, "Mask of layer 1").len(), 1);
-    assert!(!shown(&h, "Click the albedo to pick the colour for layer 1."));
+    assert!(!shown(
+        &h,
+        "Click the albedo to pick the colour for layer 1."
+    ));
     // In a 2 x 2 repeat a click reads its copy's own place: three quarters across the lower left copy is blue, though
     // it is in the left half of the four.
     press(&mut h, "Pick colour for layer 1 from the 2D view");
-    h.get_by_role_and_label(Role::CheckBox, "Repeat 2x2").click_accesskit();
+    h.get_by_role_and_label(Role::CheckBox, "Repeat 2x2")
+        .click_accesskit();
     h.run_steps(2);
     let copies = images(&h, "Albedo");
     assert_eq!(copies.len(), 4);
     let copy = copies[2];
-    assert!(copy.left() < copies[3].left() && copy.top() > copies[0].top(), "the lower left copy");
-    click_at(&mut h, egui::pos2(copy.left() + copy.width() * 0.75, copy.center().y));
+    assert!(
+        copy.left() < copies[3].left() && copy.top() > copies[0].top(),
+        "the lower left copy"
+    );
+    click_at(
+        &mut h,
+        egui::pos2(copy.left() + copy.width() * 0.75, copy.center().y),
+    );
     let rgb = colour(&h, 0);
-    assert!(rgb.iter().zip([0.2, 0.2, 0.8]).all(|(a, b)| (a - b).abs() < 0.01), "{rgb:?}");
+    assert!(
+        rgb.iter()
+            .zip([0.2, 0.2, 0.8])
+            .all(|(a, b)| (a - b).abs() < 0.01),
+        "{rgb:?}"
+    );
 }
 
 #[test]
@@ -899,7 +1160,10 @@ fn cancel_ends_a_pick_and_keeps_the_colour() {
     press(&mut h, "Cancel");
     assert_eq!(h.state().picking, None);
     assert_eq!(colour(&h, 0), [0.5; 3]);
-    assert!(!shown(&h, "Click the albedo to pick the colour for layer 1."));
+    assert!(!shown(
+        &h,
+        "Click the albedo to pick the colour for layer 1."
+    ));
     assert_eq!(images(&h, "Roughness").len(), 1);
     // A click on the map with no pick running sets nothing.
     let r = images(&h, "Roughness")[0];
@@ -909,7 +1173,10 @@ fn cancel_ends_a_pick_and_keeps_the_colour() {
     press(&mut h, "Pick colour for layer 1 from the 2D view");
     press(&mut h, "Remove layer 1");
     assert_eq!(h.state().picking, None);
-    assert!(!shown(&h, "Click the albedo to pick the colour for layer 1."));
+    assert!(!shown(
+        &h,
+        "Click the albedo to pick the colour for layer 1."
+    ));
 }
 
 #[test]
@@ -918,8 +1185,13 @@ fn the_2d_view_lists_roughness_albedo_and_each_mask() {
     h.get_by_role_and_label(Role::ComboBox, "Map").click();
     h.run_steps(2);
     let choices = |h: &H| -> Vec<String> {
-        let all = h.query_all_by_role(Role::Button).filter_map(|n| n.accesskit_node().label());
-        all.filter(|l| ["Roughness", "Albedo"].contains(&l.as_str()) || l.starts_with("Mask of layer")).collect()
+        let all = h
+            .query_all_by_role(Role::Button)
+            .filter_map(|n| n.accesskit_node().label());
+        all.filter(|l| {
+            ["Roughness", "Albedo"].contains(&l.as_str()) || l.starts_with("Mask of layer")
+        })
+        .collect()
     };
     // The bottom layer covers everything, so it has no mask to show.
     assert_eq!(choices(&h), ["Roughness", "Albedo", "Mask of layer 1"]);
@@ -949,7 +1221,10 @@ fn a_slider_move_does_not_make_the_albedo_texture_again() {
     let albedo = |h: &H| -> Vec<egui::TextureId> {
         let m = h.ctx.tex_manager();
         let m = m.read();
-        m.allocated().filter(|(_, meta)| meta.name == "rough-albedo").map(|(id, _)| *id).collect()
+        m.allocated()
+            .filter(|(_, meta)| meta.name == "rough-albedo")
+            .map(|(id, _)| *id)
+            .collect()
     };
     let before = albedo(&h);
     assert_eq!(before.len(), 1);
@@ -979,12 +1254,19 @@ fn a_recipe_change_keeps_the_work_on_the_files_and_new_files_stop_it() {
     h.run_steps(2);
     let second = sent(&fake).pop().expect("a job for the new Base");
     assert!(first.cancel.load(Relaxed) && !first.stop.load(Relaxed));
-    assert!(Arc::ptr_eq(&first.stop, &second.stop), "one flag for one reading of the files");
+    assert!(
+        Arc::ptr_eq(&first.stop, &second.stop),
+        "one flag for one reading of the files"
+    );
     // A layer is recipe too.
     h.state_mut().add_colour_layer();
     h.run_steps(2);
     let third = sent(&fake).pop().expect("a job for the new layer");
-    assert!(second.cancel.load(Relaxed) && !second.stop.load(Relaxed) && Arc::ptr_eq(&second.stop, &third.stop));
+    assert!(
+        second.cancel.load(Relaxed)
+            && !second.stop.load(Relaxed)
+            && Arc::ptr_eq(&second.stop, &third.stop)
+    );
     // Tiling changes what is read from the files: work on the old reading stops.
     h.state_mut().edges = Edges::DoesNotRepeat;
     h.run_steps(2);
@@ -1011,13 +1293,20 @@ fn a_colour_held_in_the_picker_shows_drafts() {
     open_fake(&mut h, &halves(&d));
     h.state_mut().add_colour_layer();
     h.run_steps(2);
-    fake.replies.send(fake_output(h.state().jobs_sent, false)).unwrap();
+    fake.replies
+        .send(fake_output(h.state().jobs_sent, false))
+        .unwrap();
     h.run_steps(2);
     sent(&fake);
     // The picker's R box: a press on it and a move to the right raises the red.
     h.get_by_label("Colour of layer 1").click();
     h.run_steps(2);
-    let c = h.query_all_by_role(Role::SpinButton).next().expect("the picker's boxes").rect().center();
+    let c = h
+        .query_all_by_role(Role::SpinButton)
+        .next()
+        .expect("the picker's boxes")
+        .rect()
+        .center();
     h.hover_at(c);
     h.step();
     h.drag_at(c);
@@ -1028,9 +1317,80 @@ fn a_colour_held_in_the_picker_shows_drafts() {
     assert_ne!(colour(&h, 0), [0.5; 3], "the drag changed the colour");
     let during = sent(&fake);
     let drafts: Vec<bool> = during.iter().map(|j| j.draft).collect();
-    assert!(!drafts.is_empty() && drafts.iter().all(|d| *d), "only drafts while the colour is held: {drafts:?}");
+    assert!(
+        !drafts.is_empty() && drafts.iter().all(|d| *d),
+        "only drafts while the colour is held: {drafts:?}"
+    );
     h.drop_at(c + egui::vec2(30.0, 0.0));
     h.run_steps(2);
     let last = sent(&fake).pop().expect("a job on release");
     assert!(!last.draft, "the full map follows");
+}
+
+#[test]
+fn a_stale_error_clears_on_valid_albedo_and_no_range_hides_while_normal_prepares() {
+    let d = temp("polish");
+    let (mut h, fake) = rig_fake();
+    let alb = halves(&d);
+    h.state_mut().status = Some(Err("old error".into()));
+    open_fake(&mut h, &alb);
+    assert!(
+        h.state().status.is_none(),
+        "stale Err should clear when a valid albedo arrives"
+    );
+
+    // Add a normal before the worker has reported on it: shape signals must not say "no range".
+    let n = d.join("wall_n.png");
+    image::RgbaImage::from_fn(16, 16, |_, _| image::Rgba([128, 128, 255, 255]))
+        .save(&n)
+        .unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().fill(Place::Normal, n, &ctx);
+    until(&mut h, "the normal is read", |t| !t.busy());
+    let mut o = fake_output(h.state().jobs_sent, false);
+    if let Reply::Done(ref mut out) = o {
+        out.flat = [false, false, true, true, true];
+        out.prepared = Arc::new(Prepared {
+            size: (16, 16),
+            wrap: true,
+            signals: Default::default(),
+            lab: Default::default(),
+            has_normal: false,
+            report: None,
+        });
+    }
+    fake.replies.send(o).unwrap();
+    h.run_steps(2);
+    assert!(
+        h.query_by_label("This texture has no range in Height, Edges, Crevices.")
+            .is_none(),
+        "stale shape no-range message must be suppressed while normal is preparing"
+    );
+}
+
+#[test]
+fn a_normal_for_the_old_albedo_does_not_land_on_a_new_one() {
+    let d = temp("normal-race");
+    let (mut h, _fake) = rig_fake();
+    let a1 = halves(&d);
+    let d2 = temp("normal-race-2");
+    let a2 = gradient(&d2, "wood.png");
+    let old_n = d.join("old_n.png");
+    image::RgbaImage::from_fn(16, 16, |_, _| image::Rgba([128, 128, 255, 255]))
+        .save(&old_n)
+        .unwrap();
+
+    // Open first albedo, start loading a normal for it, then open second albedo while first normal is in flight.
+    open_fake(&mut h, &a1);
+    let ctx = h.ctx.clone();
+    h.state_mut().fill(Place::Normal, old_n, &ctx);
+    h.state_mut().open_albedo(a2.clone(), &ctx);
+    until(&mut h, "second albedo opens", |t| {
+        t.albedo.as_ref().is_some_and(|(s, _)| s.path == a2)
+    });
+    h.run_steps(2);
+    assert!(
+        h.state().normal.is_none(),
+        "old albedo's normal must not attach to the new albedo"
+    );
 }

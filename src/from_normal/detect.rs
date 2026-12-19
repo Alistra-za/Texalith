@@ -38,7 +38,11 @@ pub(super) fn seam_ratio(s: &Slopes) -> f64 {
 
 /// The same slopes read the other way up (q negated).
 pub(super) fn flipped(s: &Slopes) -> Slopes {
-    Slopes { q: s.q.iter().map(|v| -v).collect(), tilt: (s.tilt.0, -s.tilt.1), ..s.clone() }
+    Slopes {
+        q: s.q.iter().map(|v| -v).collect(),
+        tilt: (s.tilt.0, -s.tilt.1),
+        ..s.clone()
+    }
 }
 
 /// The green convention whose relief-0 solve explains the slopes better, and whether the margin made it sure.

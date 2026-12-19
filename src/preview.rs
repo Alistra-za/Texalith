@@ -8,6 +8,7 @@ use render3d::{Builtin, Renderer, ShapeId, ShapeStatus, Variant};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
 use std::time::Instant;
 
 /// Map name → material slot. The name is also the texture's file stem.
@@ -43,7 +44,7 @@ pub struct Content {
     pub displacement: f32,
     /// DDS bytes by slot name (`a`, `n`, `r`, `p`, or `e` for a cube). A missing map gets the shader's default. With
     /// `e` the form is drawn as a vanilla environment-mapped material.
-    pub maps: HashMap<&'static str, Vec<u8>>,
+    pub maps: HashMap<&'static str, Arc<Vec<u8>>>,
     /// The `p` map rests on white (Flat level White). The plain parallax pivots on mid-grey and would draw such a
     /// map shifted, so it is drawn with the two-layer parallax, which rests on white too.
     pub white: bool,
@@ -51,7 +52,11 @@ pub struct Content {
 
 impl Content {
     fn material(&self) -> MaterialState {
-        let mut m = if self.maps.contains_key("e") { vanilla_envmap() } else { pbr(self.displacement) };
+        let mut m = if self.maps.contains_key("e") {
+            vanilla_envmap()
+        } else {
+            pbr(self.displacement)
+        };
         for (name, slot) in SLOTS {
             if self.maps.contains_key(name) {
                 m.set_slot_raw(slot, &format!("textures\\{name}.dds"));
@@ -65,7 +70,7 @@ impl Content {
 
     fn resolve(&self, path: &str) -> Option<Vec<u8>> {
         let stem = path.rsplit('/').next()?.strip_suffix(".dds")?;
-        self.maps.get(stem).cloned()
+        self.maps.get(stem).map(|b| (**b).clone())
     }
 }
 
@@ -112,7 +117,7 @@ pub enum Cmd {
     /// Whether the `p` map rests on white.
     SetWhite(bool),
     /// New DDS bytes for one map, without touching the mesh or the compiled shader.
-    SwapMap(&'static str, Vec<u8>),
+    SwapMap(&'static str, Arc<Vec<u8>>),
     Render(View),
     /// shortcut: fakes the lost-device error for the next frame; dxcap -forcetdr is the real test but resets the
     /// GPU for the whole machine, so run that by hand.
@@ -120,10 +125,16 @@ pub enum Cmd {
 }
 
 pub enum Reply {
-    Ready { adapter: String, warp: bool, fingerprint: String },
+    Ready {
+        adapter: String,
+        warp: bool,
+    },
     Frame(Frame),
     /// A lost device was replaced and the content loaded again.
-    Recovered { adapter: String, warp: bool, ms: f64 },
+    Recovered {
+        adapter: String,
+        warp: bool,
+    },
     /// The preview cannot draw this content, or at all.
     Failed(String),
 }
@@ -131,12 +142,10 @@ pub enum Reply {
 pub struct Frame {
     pub image: egui::ColorImage,
     pub view: View,
-    /// When the work behind this frame was asked for, for the input-to-screen measure.
-    pub asked: Instant,
     pub render_ms: f64,
 }
 
-pub fn spawn(shaders: PathBuf, settings: render3d::cs_settings::CsSettings, cache: PathBuf, ctx: egui::Context) -> (Sender<Cmd>, Receiver<Reply>) {
+pub fn spawn(cache: PathBuf, ctx: egui::Context) -> (Sender<Cmd>, Receiver<Reply>) {
     let (cmd_tx, cmd_rx) = channel();
     let (reply_tx, reply_rx) = channel();
     std::thread::Builder::new()
@@ -146,7 +155,7 @@ pub fn spawn(shaders: PathBuf, settings: render3d::cs_settings::CsSettings, cach
                 let _ = reply_tx.send(reply);
                 ctx.request_repaint();
             };
-            if let Err(e) = run(&cmd_rx, &send, shaders, settings, cache) {
+            if let Err(e) = run(&cmd_rx, &send, cache) {
                 send(Reply::Failed(e));
             }
         })
@@ -154,34 +163,21 @@ pub fn spawn(shaders: PathBuf, settings: render3d::cs_settings::CsSettings, cach
     (cmd_tx, reply_rx)
 }
 
-/// Shown when the shader folder is not there: the usual cause is an exe moved or unzipped without its folders.
-pub const MISSING_SHADERS: &str = "The cs-shaders folder is missing beside texalith.exe. Unzip the release again and keep its folders together.";
-
-fn run(
-    rx: &Receiver<Cmd>,
-    send: &dyn Fn(Reply),
-    shaders: PathBuf,
-    settings: render3d::cs_settings::CsSettings,
-    cache: PathBuf,
-) -> Result<(), String> {
-    if !shaders.is_dir() {
-        return Err(MISSING_SHADERS.into());
-    }
-    let fp = render3d::locate::fingerprint(&shaders, None).map_err(|e| e.to_string())?;
-    let fingerprint = fp.hash.clone();
-    let mut r = Renderer::new(fp, cache)?;
-    r.set_settings(settings);
+fn run(rx: &Receiver<Cmd>, send: &dyn Fn(Reply), cache: PathBuf) -> Result<(), String> {
+    let mut r = Renderer::new(cache)?;
+    // Renderer::new leaves the frame in linear light. This call, as Tessalith's own viewport makes it, turns the
+    // display encode on with Linear Lighting.
+    r.set_features_on(true);
     send(Reply::Ready {
         adapter: r.gpu().adapter.clone(),
         warp: r.gpu().warp,
-        fingerprint,
     });
 
     let mut content: Option<Content> = None;
     let mut last_view: Option<View> = None;
     let mut lose = false;
+    let mut load_lost = false;
     while let Ok(first) = rx.recv() {
-        let asked = Instant::now();
         let (mut reload, mut material, mut view) = (false, false, None);
         let mut swaps: Vec<&'static str> = vec![];
         for cmd in std::iter::once(first).chain(rx.try_iter()) {
@@ -226,17 +222,31 @@ fn run(
         let Some(c) = &content else { continue };
         let mut failed = None;
         if reload {
-            failed = load(&mut r, c).err();
+            if let Err(e) = load(&mut r, c) {
+                if r.gpu().is_removed() || e.starts_with(DEVICE_REMOVED) {
+                    load_lost = true;
+                } else {
+                    failed = Some(e);
+                }
+            }
         } else {
             if material {
                 let edit = r.set_material(ShapeId(0), c.material(), &|p: &str| c.resolve(p));
-                failed = edit.map(|_| ()).and_then(|()| shape_error(&r)).err();
+                if let Err(e) = edit.map(|_| ()).and_then(|()| shape_error(&r)) {
+                    if r.gpu().is_removed() || e.starts_with(DEVICE_REMOVED) {
+                        load_lost = true;
+                    } else {
+                        failed = Some(e);
+                    }
+                }
             }
             for name in &swaps {
                 let path = format!("textures/{name}.dds");
                 if let Err(e) = r.replace_texture(&path, &c.maps[name], Variant::Source) {
-                    // A lost device is handled at the render below, which loads the new bytes anyway.
-                    if !e.starts_with(DEVICE_REMOVED) {
+                    // A lost device is handled at the recovery below, which loads the new bytes anyway.
+                    if r.gpu().is_removed() || e.starts_with(DEVICE_REMOVED) {
+                        load_lost = true;
+                    } else {
                         failed = Some(e);
                     }
                 }
@@ -249,36 +259,63 @@ fn run(
         }
         // A change without a new camera still needs a frame.
         let changed = reload || material || !swaps.is_empty() || lose;
-        let Some(v) = last_view.filter(|_| view.is_some() || changed) else { continue };
+        let Some(v) = last_view.filter(|_| view.is_some() || changed) else {
+            continue;
+        };
+
+        let start = Instant::now();
+        let recover = |r: &mut Renderer, c: &Content| -> Result<(), String> {
+            r.rebuild_device_on(Gpu::new()?)?;
+            load(r, c)
+        };
+        if load_lost || r.gpu().is_removed() {
+            load_lost = false;
+            if let Err(e) = recover(&mut r, c) {
+                send(Reply::Failed(e));
+                continue;
+            }
+            send(Reply::Recovered {
+                adapter: r.gpu().adapter.clone(),
+                warp: r.gpu().warp,
+            });
+        }
         let Some(bounds) = r.bounds() else {
             send(Reply::Failed("Nothing is loaded to draw.".into()));
             continue;
         };
 
-        let start = Instant::now();
         let s = scene(&v, bounds);
         let mut px = r.render(&s, v.w, v.h);
         if std::mem::take(&mut lose) {
             px = Err(format!("{DEVICE_REMOVED}: simulated"));
         }
-        // Lost during a load or at the frame: a new device (maybe software), the content again, one retry.
+        // Lost at the frame: a new device (maybe software), the content again, one retry.
         if r.gpu().is_removed() || matches!(&px, Err(e) if e.starts_with(DEVICE_REMOVED)) {
-            r.rebuild_device_on(Gpu::new()?)?;
-            load(&mut r, c)?;
-            let bounds = r.bounds().ok_or("no bounds after reloading")?;
+            if let Err(e) = recover(&mut r, c) {
+                send(Reply::Failed(e));
+                continue;
+            }
+            let Some(bounds) = r.bounds() else {
+                send(Reply::Failed("no bounds after reloading".into()));
+                continue;
+            };
             px = r.render(&scene(&v, bounds), v.w, v.h);
             send(Reply::Recovered {
                 adapter: r.gpu().adapter.clone(),
                 warp: r.gpu().warp,
-                ms: start.elapsed().as_secs_f64() * 1e3,
             });
         }
         match px {
             Ok(rgba) => {
                 let render_ms = start.elapsed().as_secs_f64() * 1e3;
                 // Here, not on the UI thread: it costs up to 4 ms at 2560x1440 (spike 1).
-                let image = egui::ColorImage::from_rgba_unmultiplied([v.w as usize, v.h as usize], &rgba);
-                send(Reply::Frame(Frame { image, view: v, asked, render_ms }));
+                let image =
+                    egui::ColorImage::from_rgba_unmultiplied([v.w as usize, v.h as usize], &rgba);
+                send(Reply::Frame(Frame {
+                    image,
+                    view: v,
+                    render_ms,
+                }));
             }
             Err(e) => send(Reply::Failed(e)),
         }
@@ -291,21 +328,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_missing_shader_folder_says_what_to_do() {
-        let gone = std::env::temp_dir().join(format!("texalith-no-shaders-{}", std::process::id()));
-        let settings = crate::bundle::settings(&gone);
-        let (_tx, rx) = spawn(gone.join("shaders"), settings, gone.join("cache"), egui::Context::default());
-        match rx.recv_timeout(std::time::Duration::from_secs(30)).expect("a reply") {
-            Reply::Failed(e) => assert_eq!(e, MISSING_SHADERS),
-            _ => panic!("the preview started without its shaders"),
-        }
-    }
-
-    #[test]
     fn a_white_parallax_map_draws_as_two_layers() {
         let flags = |white, p: bool| {
-            let maps = if p { HashMap::from([("p", vec![])]) } else { HashMap::new() };
-            Content { form: Builtin::Sphere, displacement: 1.0, maps, white }.material().slsf2 & (3 << 24)
+            let maps = if p {
+                HashMap::from([("p", Arc::new(vec![]))])
+            } else {
+                HashMap::new()
+            };
+            Content {
+                form: Builtin::Sphere,
+                displacement: 1.0,
+                maps,
+                white,
+            }
+            .material()
+            .slsf2
+                & (3 << 24)
         };
         assert_eq!(flags(true, true), (1 << 24) | (1 << 25));
         assert_eq!((flags(false, true), flags(true, false)), (0, 0));
@@ -313,12 +351,22 @@ mod tests {
 
     #[test]
     fn a_cube_map_makes_a_vanilla_envmap_material() {
-        let with = |name| Content { form: Builtin::Sphere, displacement: 1.0, maps: HashMap::from([(name, vec![])]), white: false }.material();
+        let with = |name| {
+            Content {
+                form: Builtin::Sphere,
+                displacement: 1.0,
+                maps: HashMap::from([(name, Arc::new(vec![]))]),
+                white: false,
+            }
+            .material()
+        };
         let e = with("e");
         assert_eq!(e.shader_type, 1);
         assert!(!e.is_pbr() && e.slsf1 & (1 << 7) != 0);
         assert_eq!(e.slots[4].norm, "textures/e.dds");
-        assert!(matches!(e.params.trailer, nif::props::LightingTrailer::EnvMap { scale } if scale == 1.0));
+        assert!(
+            matches!(e.params.trailer, nif::props::LightingTrailer::EnvMap { scale } if scale == 1.0)
+        );
         assert!(with("n").is_pbr());
     }
 }

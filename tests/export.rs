@@ -21,15 +21,26 @@ fn none() -> PathBuf {
 }
 
 fn src() -> Source {
-    Source { path: "C:/m/rock_n.png".into(), sha256: "00".into() }
+    Source {
+        path: "C:/m/rock_n.png".into(),
+        sha256: "00".into(),
+    }
 }
 
 fn gray() -> Gray {
-    Gray { width: 2, height: 1, px: vec![0.0, 1.0] }
+    Gray {
+        width: 2,
+        height: 1,
+        px: vec![0.0, 1.0],
+    }
 }
 
 fn gray_other() -> Gray {
-    Gray { width: 2, height: 1, px: vec![1.0, 0.0] }
+    Gray {
+        width: 2,
+        height: 1,
+        px: vec![1.0, 0.0],
+    }
 }
 
 fn marked() -> Vec<u8> {
@@ -59,7 +70,10 @@ fn plain_png() -> Vec<u8> {
 
 /// Other pixels under `ours`'s marker, as an image editor that keeps text chunks would save it.
 fn edited_keeping_marker(ours: &[u8]) -> Vec<u8> {
-    png_with(&[7, 9], Some(serde_json::to_string(&marker::read(ours).unwrap()).unwrap()))
+    png_with(
+        &[7, 9],
+        Some(serde_json::to_string(&marker::read(ours).unwrap()).unwrap()),
+    )
 }
 
 #[test]
@@ -67,15 +81,60 @@ fn the_check_follows_the_marker_rule() {
     let d = temp("check");
     let ours = marked();
     let p = |name: &str| d.join(name);
-    assert!(matches!(check(&Planned { path: p("a_ao.png"), bytes: ours.clone() }, &[none()]), Verdict::New));
+    assert!(matches!(
+        check(
+            &Planned {
+                path: p("a_ao.png"),
+                bytes: ours.clone()
+            },
+            &[none()]
+        ),
+        Verdict::New
+    ));
     fs::write(p("a_ao.png"), &ours).unwrap();
-    assert!(matches!(check(&Planned { path: p("a_ao.png"), bytes: ours.clone() }, &[none()]), Verdict::Same));
+    assert!(matches!(
+        check(
+            &Planned {
+                path: p("a_ao.png"),
+                bytes: ours.clone()
+            },
+            &[none()]
+        ),
+        Verdict::Same
+    ));
     let newer = marked_other();
-    assert!(matches!(check(&Planned { path: p("a_ao.png"), bytes: newer.clone() }, &[none()]), Verdict::Ours));
+    assert!(matches!(
+        check(
+            &Planned {
+                path: p("a_ao.png"),
+                bytes: newer.clone()
+            },
+            &[none()]
+        ),
+        Verdict::Ours
+    ));
     fs::write(p("a_ao.png"), edited_keeping_marker(&ours)).unwrap();
-    assert!(matches!(check(&Planned { path: p("a_ao.png"), bytes: newer.clone() }, &[none()]), Verdict::Foreign));
+    assert!(matches!(
+        check(
+            &Planned {
+                path: p("a_ao.png"),
+                bytes: newer.clone()
+            },
+            &[none()]
+        ),
+        Verdict::Foreign
+    ));
     fs::write(p("a_ao.png"), plain_png()).unwrap();
-    assert!(matches!(check(&Planned { path: p("a_ao.png"), bytes: newer }, &[none()]), Verdict::Foreign));
+    assert!(matches!(
+        check(
+            &Planned {
+                path: p("a_ao.png"),
+                bytes: newer
+            },
+            &[none()]
+        ),
+        Verdict::Foreign
+    ));
     fs::remove_dir_all(&d).unwrap();
 }
 
@@ -83,12 +142,21 @@ fn the_check_follows_the_marker_rule() {
 fn foreign_is_kept_unless_asked_and_backed_up_when_overwritten() {
     let d = temp("keep");
     fs::write(d.join("a_n.png"), plain_png()).unwrap();
-    let plan = [Planned { path: d.join("a_n.png"), bytes: marked() }];
+    let plan = [Planned {
+        path: d.join("a_n.png"),
+        bytes: marked(),
+    }];
     assert!(write(&plan, &[none()], &[false], true).unwrap().is_empty());
     assert_eq!(fs::read(d.join("a_n.png")).unwrap(), plain_png());
-    assert_eq!(write(&plan, &[none()], &[true], true).unwrap(), vec![d.join("a_n.png")]);
+    assert_eq!(
+        write(&plan, &[none()], &[true], true).unwrap(),
+        vec![d.join("a_n.png")]
+    );
     assert_eq!(fs::read(d.join("a_n.png")).unwrap(), marked());
-    assert_eq!(fs::read(d.join("_sdc/texalith-backup/a_n.png")).unwrap(), plain_png());
+    assert_eq!(
+        fs::read(d.join("_sdc/texalith-backup/a_n.png")).unwrap(),
+        plain_png()
+    );
     // Written again with the same bytes: Same, skipped.
     assert!(write(&plan, &[none()], &[true], true).unwrap().is_empty());
     fs::remove_dir_all(&d).unwrap();
@@ -101,9 +169,17 @@ fn the_opened_file_is_never_written_even_when_ours() {
     let opened = d.join("bark_height.png");
     fs::write(&opened, marked()).unwrap();
     for spelled in [opened.clone(), d.join("BARK_HEIGHT.PNG")] {
-        let plan = [Planned { path: spelled, bytes: marked_other() }];
-        assert!(matches!(check(&plan[0], std::slice::from_ref(&opened)), Verdict::Source));
-        assert!(write(&plan, std::slice::from_ref(&opened), &[true], true).unwrap().is_empty());
+        let plan = [Planned {
+            path: spelled,
+            bytes: marked_other(),
+        }];
+        assert!(matches!(
+            check(&plan[0], std::slice::from_ref(&opened)),
+            Verdict::Source
+        ));
+        assert!(write(&plan, std::slice::from_ref(&opened), &[true], true)
+            .unwrap()
+            .is_empty());
     }
     assert_eq!(fs::read(&opened).unwrap(), marked());
     fs::remove_dir_all(&d).unwrap();
@@ -113,7 +189,10 @@ fn the_opened_file_is_never_written_even_when_ours() {
 fn a_second_backup_of_one_name_keeps_the_first() {
     // Final review Minor 1: the backup is the only copy of a foreign file.
     let d = temp("backup2");
-    let plan = [Planned { path: d.join("a_ao.png"), bytes: marked() }];
+    let plan = [Planned {
+        path: d.join("a_ao.png"),
+        bytes: marked(),
+    }];
     fs::write(d.join("a_ao.png"), plain_png()).unwrap();
     write(&plan, &[none()], &[true], true).unwrap();
     let second = png_with(&[3, 4], None);
@@ -133,7 +212,10 @@ fn a_second_backup_of_one_name_keeps_the_first() {
 fn an_unreadable_target_is_always_kept() {
     let d = temp("unreadable");
     fs::create_dir(d.join("a_ao.png")).unwrap(); // reading a directory fails with something other than NotFound
-    let plan = [Planned { path: d.join("a_ao.png"), bytes: marked() }];
+    let plan = [Planned {
+        path: d.join("a_ao.png"),
+        bytes: marked(),
+    }];
     assert!(matches!(check(&plan[0], &[none()]), Verdict::Unreadable(_)));
     assert!(write(&plan, &[none()], &[true], true).unwrap().is_empty());
     assert!(d.join("a_ao.png").is_dir());
@@ -147,9 +229,18 @@ fn a_failed_write_rolls_back_the_files_before_it() {
     // Ruling 3: `blocker` is a file, so the path below reads as absent (New) and its write fails.
     fs::write(d.join("blocker"), b"x").unwrap();
     let plan = [
-        Planned { path: d.join("a_ao.png"), bytes: marked_other() },
-        Planned { path: d.join("a_curvature.png"), bytes: marked() },
-        Planned { path: d.join("blocker").join("a_cavity.png"), bytes: marked() },
+        Planned {
+            path: d.join("a_ao.png"),
+            bytes: marked_other(),
+        },
+        Planned {
+            path: d.join("a_curvature.png"),
+            bytes: marked(),
+        },
+        Planned {
+            path: d.join("blocker").join("a_cavity.png"),
+            bytes: marked(),
+        },
     ];
     assert!(matches!(check(&plan[2], &[none()]), Verdict::New));
     let err = write(&plan, &[none()], &[false; 3], false).unwrap_err();
@@ -162,7 +253,16 @@ fn a_failed_write_rolls_back_the_files_before_it() {
 #[test]
 fn an_unasked_write_stops_for_a_question_before_it_writes_anything() {
     let d = temp("unasked");
-    let plan = [Planned { path: d.join("a_h.png"), bytes: marked() }, Planned { path: d.join("a_ao.png"), bytes: marked_other() }];
+    let plan = [
+        Planned {
+            path: d.join("a_h.png"),
+            bytes: marked(),
+        },
+        Planned {
+            path: d.join("a_ao.png"),
+            bytes: marked_other(),
+        },
+    ];
     // A new file and one of Texalith's own: written at once.
     fs::write(d.join("a_ao.png"), marked()).unwrap();
     assert!(matches!(write_or_ask(&plan, &[none()]).unwrap(), Unasked::Written(w) if w.len() == 2));

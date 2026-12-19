@@ -15,8 +15,12 @@ pub const GLYPHS: [&str; 4] = [HANDLE, UP, DOWN, REMOVE];
 
 /// `f`, with a panic turned into an `Err` that names the file, so a reader bug is reported instead of dropped.
 pub(crate) fn guarded<T>(path: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
-        .unwrap_or_else(|_| Err(format!("Could not read {}: the image reader stopped on it.", file_name(path))))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| {
+        Err(format!(
+            "Could not read {}: the image reader stopped on it.",
+            file_name(path)
+        ))
+    })
 }
 
 /// The insert place, 0 to `centres.len()`, for a pointer at height `y`: the number of blocks whose centre is above it.
@@ -35,7 +39,9 @@ pub fn drop_index(from: usize, slot: usize) -> usize {
 
 /// A button that shows `text` and is named `what`.
 pub(crate) fn named_button(ui: &mut egui::Ui, text: &str, what: &str, on: bool) -> bool {
-    let b = ui.add_enabled(on, egui::Button::new(text)).on_hover_text(what);
+    let b = ui
+        .add_enabled(on, egui::Button::new(text))
+        .on_hover_text(what);
     b.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, what));
     b.clicked()
 }
@@ -54,13 +60,20 @@ pub(crate) enum SlotPress {
 
 /// The file name (full path on hover) or `empty`, then "Choose…" named `choose` and, when `clear` names one, a
 /// clear button that is on while there is a file.
-pub(crate) fn slot_row(ui: &mut egui::Ui, file: Option<&Source>, empty: &str, choose: &str, clear: Option<&str>) -> Option<SlotPress> {
+pub(crate) fn slot_row(
+    ui: &mut egui::Ui,
+    file: Option<&Source>,
+    empty: &str,
+    choose: &str,
+    clear: Option<&str>,
+) -> Option<SlotPress> {
     let mut press = None;
     egui::Sides::new().shrink_left().truncate().show(
         ui,
         |ui| match file {
             Some(s) => {
-                ui.add(egui::Label::new(file_name(&s.path)).truncate()).on_hover_text(s.path.display().to_string());
+                ui.add(egui::Label::new(file_name(&s.path)).truncate())
+                    .on_hover_text(s.path.display().to_string());
             }
             None => {
                 ui.weak(empty);
@@ -92,7 +105,16 @@ pub(crate) enum HeaderPress {
 /// One layer's header. `n` is its place, 1 for the top; `title` is shown as "Layer {n}: {title}". With `movable`
 /// false the row is the title alone: no handle, no buttons. `salt` keeps two tabs' drag ids apart.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn header(ui: &mut egui::Ui, salt: &'static str, uid: u64, n: usize, title: &str, movable: bool, can_up: bool, can_down: bool) -> Option<HeaderPress> {
+pub(crate) fn header(
+    ui: &mut egui::Ui,
+    salt: &'static str,
+    uid: u64,
+    n: usize,
+    title: &str,
+    movable: bool,
+    can_up: bool,
+    can_down: bool,
+) -> Option<HeaderPress> {
     let text = egui::RichText::new(format!("Layer {n}: {title}")).strong();
     if !movable {
         ui.add(egui::Label::new(text).selectable(false).truncate());
@@ -108,7 +130,9 @@ pub(crate) fn header(ui: &mut egui::Ui, salt: &'static str, uid: u64, n: usize, 
                 ui.add(egui::Label::new(text).selectable(false));
             });
             let what = format!("Drag layer {n}");
-            drag.response.on_hover_text("Drag to reorder").widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &what));
+            drag.response
+                .on_hover_text("Drag to reorder")
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &what));
         },
         |ui| {
             if named_button(ui, REMOVE, &format!("Remove layer {n}"), true) {
@@ -136,28 +160,41 @@ impl Reorder {
     /// Call once a frame after the blocks are drawn. `uids` and `blocks` are the movable layers, top first. The drop
     /// area runs from the first block's top to `end`. On a release over it: the dragged layer's index and the index
     /// it goes to. While dragging it paints the insert line.
-    pub(crate) fn rows(&mut self, ui: &egui::Ui, uids: &[u64], blocks: &[egui::Rect], end: f32) -> Option<(usize, usize)> {
+    pub(crate) fn rows(
+        &mut self,
+        ui: &egui::Ui,
+        uids: &[u64],
+        blocks: &[egui::Rect],
+        end: f32,
+    ) -> Option<(usize, usize)> {
         let dragged = egui::DragAndDrop::payload::<DragLayer>(ui.ctx()).map(|d| d.0);
         let (Some(uid), Some(first), Some(last)) = (dragged, blocks.first(), blocks.last()) else {
             self.drop_at = None;
             return None;
         };
         // Only the visible part of the list takes a drop, so a release over the Save area below a long list is none.
-        let area = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), first.top()..=end).intersect(ui.clip_rect());
+        let area = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), first.top()..=end)
+            .intersect(ui.clip_rect());
         // With no pointer position (it left the window on this frame) the place from the frame before stands.
         if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
             let centres: Vec<f32> = blocks.iter().map(|b| b.center().y).collect();
             self.drop_at = area.contains(p).then(|| drop_slot(&centres, p.y));
         }
-        if ui.input(|i| i.pointer.any_released()) {
+        if ui.input(|i| i.pointer.primary_released()) {
             // egui drops the payload at the end of this frame.
             let from = uids.iter().position(|&u| u == uid);
             let slot = self.drop_at.take();
-            return from.zip(slot).map(|(from, slot)| (from, drop_index(from, slot)));
+            return from
+                .zip(slot)
+                .map(|(from, slot)| (from, drop_index(from, slot)));
         }
         if let Some(slot) = self.drop_at {
             let y = blocks.get(slot).map_or(last.bottom(), |b| b.top());
-            ui.painter().hline(area.x_range(), y, egui::Stroke::new(2.0, ui.visuals().selection.bg_fill));
+            ui.painter().hline(
+                area.x_range(),
+                y,
+                egui::Stroke::new(2.0, ui.visuals().selection.bg_fill),
+            );
         }
         None
     }
@@ -170,14 +207,23 @@ mod tests {
     #[test]
     fn a_panicking_reader_is_reported_by_file_name() {
         let r: Result<(), String> = guarded(Path::new("C:/t/rock_n.png"), || panic!("decoder bug"));
-        assert_eq!(r, Err("Could not read rock_n.png: the image reader stopped on it.".into()));
-        assert_eq!(guarded(Path::new("C:/t/rock_n.png"), || Ok::<_, String>(7)), Ok(7));
+        assert_eq!(
+            r,
+            Err("Could not read rock_n.png: the image reader stopped on it.".into())
+        );
+        assert_eq!(
+            guarded(Path::new("C:/t/rock_n.png"), || Ok::<_, String>(7)),
+            Ok(7)
+        );
     }
 
     #[test]
     fn the_drop_slot_counts_the_blocks_above_the_pointer() {
         let c = [100.0, 200.0, 300.0];
-        assert_eq!([50.0, 150.0, 250.0, 999.0].map(|y| drop_slot(&c, y)), [0, 1, 2, 3]);
+        assert_eq!(
+            [50.0, 150.0, 250.0, 999.0].map(|y| drop_slot(&c, y)),
+            [0, 1, 2, 3]
+        );
         assert_eq!(drop_slot(&[], 5.0), 0);
     }
 

@@ -16,32 +16,78 @@ struct Field<'a> {
     w: usize,
     hgt: usize,
     wrap: bool,
+    w_mask: usize,
+    h_mask: usize,
 }
 
-impl Field<'_> {
+impl<'a> Field<'a> {
+    fn new(h: &'a [f64], w: usize, hgt: usize, wrap: bool) -> Self {
+        Self {
+            h,
+            w,
+            hgt,
+            wrap,
+            w_mask: if wrap && w.is_power_of_two() {
+                w - 1
+            } else {
+                0
+            },
+            h_mask: if wrap && hgt.is_power_of_two() {
+                hgt - 1
+            } else {
+                0
+            },
+        }
+    }
+
+    #[inline]
+    fn idx(&self, j: i64, n: usize, mask: usize) -> usize {
+        if self.wrap {
+            if mask != 0 {
+                (j as usize) & mask
+            } else {
+                j.rem_euclid(n as i64) as usize
+            }
+        } else {
+            j.clamp(0, n as i64 - 1) as usize
+        }
+    }
+
+    #[inline]
     fn bilinear(&self, x: f64, y: f64) -> f64 {
-        let axis = |v: f64, n: usize| {
-            let i = v.floor();
-            let t = v - i;
-            let i = i as i64;
-            let at = |j: i64| {
-                if self.wrap {
-                    j.rem_euclid(n as i64) as usize
-                } else {
-                    j.clamp(0, n as i64 - 1) as usize
-                }
-            };
-            (at(i), at(i + 1), t)
-        };
-        let (x0, x1, tx) = axis(x, self.w);
-        let (y0, y1, ty) = axis(y, self.hgt);
-        let row = |y: usize| {
-            let (a, b) = (self.h[y * self.w + x0], self.h[y * self.w + x1]);
-            a + (b - a) * tx
-        };
-        let (top, bot) = (row(y0), row(y1));
+        let fx = x.floor();
+        let tx = x - fx;
+        let ix = fx as i64;
+        let x0 = self.idx(ix, self.w, self.w_mask);
+        let x1 = self.idx(ix + 1, self.w, self.w_mask);
+
+        let fy = y.floor();
+        let ty = y - fy;
+        let iy = fy as i64;
+        let y0 = self.idx(iy, self.hgt, self.h_mask);
+        let y1 = self.idx(iy + 1, self.hgt, self.h_mask);
+
+        let r0 = y0 * self.w;
+        let r1 = y1 * self.w;
+        let a = self.h[r0 + x0];
+        let top = a + (self.h[r0 + x1] - a) * tx;
+        let c = self.h[r1 + x0];
+        let bot = c + (self.h[r1 + x1] - c) * tx;
         top + (bot - top) * ty
     }
+}
+
+#[cfg(test)]
+enum SlopeSource<'a> {
+    Inline,
+    Precomputed(&'a Slopes),
+}
+
+#[cfg(not(test))]
+enum SlopeSource<'a> {
+    Inline,
+    #[allow(dead_code)]
+    _Phantom(std::marker::PhantomData<&'a ()>),
 }
 
 /// Slice directions `(cos φ, sin φ)`, `φ = (k + ½)·π/n`.
@@ -63,7 +109,7 @@ fn falloff(r: f64, big_r: f64) -> f64 {
 /// at `radii` (`(r, falloff)`) on both sides.
 fn texel(
     f: &Field,
-    s: &Slopes,
+    slopes: &SlopeSource,
     x: usize,
     y: usize,
     dirs: &[(f64, f64)],
@@ -71,7 +117,24 @@ fn texel(
     bias: f64,
 ) -> f64 {
     let i = y * f.w + x;
-    let (p, q) = (s.p[i], s.q[i]);
+    let (p, q) = match slopes {
+        #[cfg(test)]
+        SlopeSource::Precomputed(s) => (s.p[i], s.q[i]),
+        #[cfg(not(test))]
+        SlopeSource::_Phantom(_) => unreachable!(),
+        SlopeSource::Inline => {
+            let xi = x as i64;
+            let yi = y as i64;
+            let xp = f.idx(xi + 1, f.w, f.w_mask);
+            let xm = f.idx(xi - 1, f.w, f.w_mask);
+            let yp = f.idx(yi + 1, f.hgt, f.h_mask);
+            let ym = f.idx(yi - 1, f.hgt, f.h_mask);
+            (
+                (f.h[y * f.w + xp] - f.h[y * f.w + xm]) * 0.5,
+                (f.h[yp * f.w + x] - f.h[ym * f.w + x]) * 0.5,
+            )
+        }
+    };
     let l = (p * p + q * q + 1.0).sqrt();
     let (nx, ny, nz) = (-p / l, -q / l, 1.0 / l);
     let h0 = f.h[i];
@@ -81,7 +144,7 @@ fn texel(
         let nd = nx * dx + ny * dy;
         let proj = nd.hypot(nz);
         let gamma = nd.atan2(nz);
-        let (cg, sg) = (gamma.cos(), gamma.sin());
+        let (cg, sg) = (nz / proj, nd / proj);
         let mut arc = 0.0;
         for side in [1.0, -1.0] {
             let tan_t = -side * nd / nz;
@@ -106,6 +169,7 @@ fn texel(
 /// when cancelled. The tangent plane at each texel comes from `h`'s own central differences, so it agrees with the
 /// horizons marched over `h`. Tessalith used the input normal's slopes, and where the normal holds detail the height
 /// can't, that speckled the AO (spike 4).
+#[cfg(test)]
 pub fn march(
     h: &[f64],
     width: u32,
@@ -127,8 +191,18 @@ pub fn march_with_progress(
     progress: &AtomicU32,
     cancel: &AtomicBool,
 ) -> Option<Vec<f32>> {
-    let s = central(h, width as usize, height as usize, wrap);
-    run(h, &s, wrap, o, progress, cancel, BIAS, 0.0)
+    run(
+        h,
+        width as usize,
+        height as usize,
+        SlopeSource::Inline,
+        wrap,
+        o,
+        progress,
+        cancel,
+        BIAS,
+        0.0,
+    )
 }
 
 /// Central differences over 2, wrapped or edge-repeating like the march's samples, as slopes with no tilt.
@@ -165,13 +239,27 @@ pub(super) fn march_with(
     bias: f64,
     floor: f64,
 ) -> Vec<f32> {
-    run(h, s, wrap, o, &AtomicU32::new(0), &AtomicBool::new(false), bias, floor).unwrap()
+    run(
+        h,
+        s.width as usize,
+        s.height as usize,
+        SlopeSource::Precomputed(s),
+        wrap,
+        o,
+        &AtomicU32::new(0),
+        &AtomicBool::new(false),
+        bias,
+        floor,
+    )
+    .unwrap()
 }
 
 #[allow(clippy::too_many_arguments)]
 fn run(
     h: &[f64],
-    s: &Slopes,
+    w: usize,
+    hgt: usize,
+    slopes: SlopeSource,
     wrap: bool,
     o: &AoOpts,
     progress: &AtomicU32,
@@ -179,7 +267,6 @@ fn run(
     bias: f64,
     floor: f64,
 ) -> Option<Vec<f32>> {
-    let (w, hgt) = (s.width as usize, s.height as usize);
     let big_r = f64::from(o.radius) * w as f64;
     if big_r < 0.5 {
         if cancel.load(Ordering::Relaxed) {
@@ -189,6 +276,7 @@ fn run(
         return Some(vec![1.0; w * hgt]);
     }
     let done = AtomicUsize::new(0);
+    let aborted = AtomicBool::new(false);
     let ns = (o.steps.max(1) as usize).min(big_r.ceil() as usize);
     let radii: Vec<(f64, f64)> = (1..=ns)
         .map(|i| {
@@ -197,23 +285,27 @@ fn run(
         })
         .collect();
     let dirs = directions(o.slices.max(1) as usize);
-    let f = Field { h, w, hgt, wrap };
+    let f = Field::new(h, w, hgt, wrap);
     let power = f64::from(o.intensity);
-    let rows: Option<Vec<Vec<f32>>> = (0..hgt)
-        .into_par_iter()
-        .map(|y| {
-            if cancel.load(Ordering::Relaxed) {
-                return None;
-            }
-            let row: Vec<f32> = (0..w)
-                .map(|x| texel(&f, s, x, y, &dirs, &radii, bias).powf(power) as f32)
-                .collect();
-            let d = done.fetch_add(1, Ordering::Relaxed) + 1;
-            progress.fetch_max((d * 1000 / hgt) as u32, Ordering::Relaxed);
-            Some(row)
-        })
-        .collect();
-    Some(rows?.concat())
+    let pow_unit = power == 1.0;
+    let mut out = vec![0.0f32; w * hgt];
+    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        if aborted.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
+            aborted.store(true, Ordering::Relaxed);
+            return;
+        }
+        for (x, cell) in row.iter_mut().enumerate() {
+            let v = texel(&f, &slopes, x, y, &dirs, &radii, bias);
+            *cell = (if pow_unit { v } else { v.powf(power) }) as f32;
+        }
+        let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+        progress.fetch_max((d * 1000 / hgt) as u32, Ordering::Relaxed);
+    });
+    if aborted.load(Ordering::Relaxed) {
+        None
+    } else {
+        Some(out)
+    }
 }
 
 #[cfg(test)]
@@ -262,7 +354,15 @@ mod tests {
         }
         let o = AoOpts::default();
         let side = n as u32;
-        let reference = march(&solve(&slopes(&clean, Directx), true, 0.3), side, side, true, &o, &no()).unwrap();
+        let reference = march(
+            &solve(&slopes(&clean, Directx), true, 0.3),
+            side,
+            side,
+            true,
+            &o,
+            &no(),
+        )
+        .unwrap();
         let s = slopes(&noisy, Directx);
         let h = solve(&s, true, 0.3);
         let err = |a: &[f32]| {
@@ -274,7 +374,10 @@ mod tests {
         };
         let own = err(&march(&h, side, side, true, &o, &no()).unwrap());
         let normal = err(&march_with(&h, &s, true, &o, BIAS, 0.0));
-        assert!(own < 0.5 * normal, "own slopes {own} vs the normal's {normal}");
+        assert!(
+            own < 0.5 * normal,
+            "own slopes {own} vs the normal's {normal}"
+        );
     }
 
     #[test]
@@ -284,7 +387,12 @@ mod tests {
         let hf: Vec<f64> = (0..n * n)
             .map(|i| -9.0 * gauss((i % n) as f64, (i / n) as f64, 64.0, 64.0, 3.0))
             .collect();
-        let g = gen_ao(&bump(&hf, n, n, 0.5, true), true, Directx, AoOpts::default());
+        let g = gen_ao(
+            &bump(&hf, n, n, 0.5, true),
+            true,
+            Directx,
+            AoOpts::default(),
+        );
         let dark = g.iter().filter(|&&v| v < 0.5).count();
         let quarter = g.iter().filter(|&&v| v < 0.25).count();
         assert!(dark > quarter, "below 0.5 {dark}, below 0.25 {quarter}");
@@ -365,15 +473,11 @@ mod tests {
         let radii: Vec<(f64, f64)> = (1..=big_r.ceil() as usize)
             .map(|i| (i as f64, falloff(i as f64, big_r)))
             .collect();
-        let field = Field {
-            h: &hf,
-            w: n,
-            hgt: n,
-            wrap: true,
-        };
+        let field = Field::new(&hf, n, n, true);
+        let slopes = SlopeSource::Precomputed(&s);
         let mut d: Vec<f64> = (0..n * n)
             .map(|i| {
-                let r = texel(&field, &s, i % n, i / n, &dirs, &radii, BIAS);
+                let r = texel(&field, &slopes, i % n, i / n, &dirs, &radii, BIAS);
                 (r - f64::from(fast[i])).abs()
             })
             .collect();
@@ -437,7 +541,12 @@ mod tests {
     #[test]
     fn a_wrapped_ao_tiles() {
         let (w, h) = (256, 256);
-        let g = gen_ao(&bump(&torus(w, h), w, h, 4.0, true), true, Directx, AoOpts::default());
+        let g = gen_ao(
+            &bump(&torus(w, h), w, h, 4.0, true),
+            true,
+            Directx,
+            AoOpts::default(),
+        );
         let at = |x: usize, y: usize| f64::from(g[y * w + x]);
         let (mut seam_x, mut int_x, mut seam_y, mut int_y) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
         for y in 0..h {
@@ -532,10 +641,53 @@ mod tests {
             }
         };
         let hf: Vec<f64> = (0..n * n).map(|i| tri(i % n)).collect();
-        let g = gen_ao(&bump(&hf, n, n, 0.5, true), true, Directx, AoOpts::default());
+        let g = gen_ao(
+            &bump(&hf, n, n, 0.5, true),
+            true,
+            Directx,
+            AoOpts::default(),
+        );
         let row = 100 * n;
         let (face, valley) = (g[row + 64 + 16], g[row + 64]);
         assert!(face > 0.9, "mid-face {face}");
         assert!(valley < face - 0.1, "valley {valley} vs mid-face {face}");
+    }
+
+    #[test]
+    fn wrapped_non_pot_master_matches_rem_euclid() {
+        let (w, hgt) = (12usize, 9usize);
+        let hf: Vec<f64> = (0..w * hgt)
+            .map(|i| {
+                let x = (i % w) as f64;
+                let y = (i / w) as f64;
+                (x * 0.7).sin() + (y * 0.9).cos()
+            })
+            .collect();
+        let f = Field::new(&hf, w, hgt, true);
+        assert_eq!((f.w_mask, f.h_mask), (0, 0));
+        for y in -3..=12 {
+            for x in -3..=15 {
+                let want = hf[(y as i64).rem_euclid(hgt as i64) as usize * w
+                    + (x as i64).rem_euclid(w as i64) as usize];
+                let got = f.bilinear(x as f64, y as f64);
+                assert!((got - want).abs() < 1e-12, "({x},{y}): {got} vs {want}");
+            }
+        }
+        let s = central(&hf, w, hgt, true);
+        let o = AoOpts::default();
+        let inline = march_with_progress(
+            &hf,
+            w as u32,
+            hgt as u32,
+            true,
+            &o,
+            &AtomicU32::new(0),
+            &no(),
+        )
+        .unwrap();
+        let pre = march_with(&hf, &s, true, &o, BIAS, 0.0);
+        for (a, b) in inline.iter().zip(&pre) {
+            assert!((a - b).abs() < 1e-6, "{a} vs {b}");
+        }
     }
 }

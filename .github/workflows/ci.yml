@@ -21,6 +21,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       # Cargo fetches the Tessalith crates at the commit pinned in Cargo.toml.
+      - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       # The preview tests (tests/bundle.rs) draw with the WARP software adapter here: the runner has no GPU.
       # Tests that need the owner's files are #[ignore]d.

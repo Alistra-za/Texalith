@@ -1,43 +1,31 @@
-//! The pinned Community Shaders copy: where it is, its settings and its pin.
-use render3d::cs_settings::{read_settings, CsSettings, SettingsPaths};
-use std::path::{Path, PathBuf};
+//! The Community Shaders build the 3D preview draws with, and where its compiled shaders are kept.
+use std::path::PathBuf;
 
-/// `cs-shaders` beside the exe in a release, `assets/cs-shaders` when run from the repo.
-pub fn dir() -> PathBuf {
-    let released = std::env::current_exe()
-        .ok()
-        .and_then(|e| Some(e.parent()?.join("cs-shaders")));
-    released
-        .filter(|d| d.is_dir())
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/cs-shaders"))
-}
+/// The build `render3d` embeds at the commit pinned in Cargo.toml (Tessalith Note GT1), shown under
+/// **Community Shaders** in the Preview panel. `render3d` exports no name for it: check this line when the rev changes.
+pub const CS_BUILD: &str = "1.9.0 (AIO build 2026-10-03)";
 
-pub fn shaders(dir: &Path) -> PathBuf {
-    dir.join("shaders")
-}
-
-/// Pinned settings, never the user's: every preview looks the same on every machine.
-pub fn settings(dir: &Path) -> CsSettings {
-    read_settings(&SettingsPaths {
-        user: Some(dir.join("settings/SettingsUser.json")),
-        default: None,
-        info_ini: Some(dir.join("settings/Info.ini")),
-        features_dir: None,
-    })
-}
-
-/// A `key = "value"` line of `PIN.toml`.
-pub fn pin(dir: &Path, key: &str) -> Option<String> {
-    let text = std::fs::read_to_string(dir.join("PIN.toml")).ok()?;
-    text.lines().find_map(|line| {
-        let (k, v) = line.split_once('=')?;
-        (k.trim() == key).then(|| v.trim().trim_matches('"').to_string())
-    })
-}
-
-/// Per-user folder for compiled shaders. The key includes the source hash, so a re-pin recompiles by itself.
-pub fn cache_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
+fn cache_dir_from(local_app_data: Option<std::ffi::OsString>) -> PathBuf {
+    local_app_data
+        .filter(|v| !v.is_empty())
         .map_or_else(std::env::temp_dir, PathBuf::from)
         .join("Texalith/shader-cache")
+}
+
+/// Per-user folder for compiled shaders. `render3d` keys each entry by its source and removes old ones itself.
+pub fn cache_dir() -> PathBuf {
+    cache_dir_from(std::env::var_os("LOCALAPPDATA"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cache_dir_from;
+    use std::ffi::OsString;
+
+    #[test]
+    fn empty_localappdata_falls_back_to_temp_dir() {
+        let want = std::env::temp_dir().join("Texalith/shader-cache");
+        assert_eq!(cache_dir_from(Some(OsString::new())), want);
+        assert_eq!(cache_dir_from(None), want);
+    }
 }

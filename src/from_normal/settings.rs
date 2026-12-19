@@ -11,8 +11,12 @@ use serde_json::{json, Value};
 const DEFAULT_SIZE_MAX: u32 = 2048;
 
 /// Material presets for Flatten broad shapes (report: "Material presets for Flatten").
-pub const PRESETS: [(&str, f32); 4] =
-    [("Rough stone and ground", 0.0), ("Brick and tile", 1.0), ("Bark, moss, weave", 1.0), ("Carved parts", 1.0)];
+pub const PRESETS: [(&str, f32); 4] = [
+    ("Rough stone and ground", 0.0),
+    ("Brick and tile", 1.0),
+    ("Bark, moss, weave", 1.0),
+    ("Carved parts", 1.0),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ticks {
@@ -34,7 +38,9 @@ impl Ticks {
             MapKind::Ao => &mut self.ao,
             MapKind::Curvature => &mut self.curvature,
             MapKind::Cavity => &mut self.cavity,
-            MapKind::Rnm | MapKind::Cube | MapKind::Roughness => unreachable!("RNM, Cube and Roughness are not From normal outputs"),
+            MapKind::Rnm | MapKind::Cube | MapKind::Roughness => {
+                unreachable!("RNM, Cube and Roughness are not From normal outputs")
+            }
         }
     }
 }
@@ -57,18 +63,31 @@ impl Settings {
         let largest = sizes(src).last().copied().unwrap_or(1);
         let height_in = matches!(kind, Kind::Height { .. });
         let normal_depth_pct = match kind {
-            Kind::Height { span_texels: Some(t) } => (t / f64::from(src.0.max(1)) * 100.0).clamp(0.05, 5.0) as f32,
+            Kind::Height {
+                span_texels: Some(t),
+            } => (t / f64::from(src.0.max(1)) * 100.0).clamp(0.05, 5.0) as f32,
             _ => 1.0,
         };
         Settings {
-            master: MasterOpts { size: largest.min(DEFAULT_SIZE_MAX), normal_depth_pct, ..MasterOpts::default() },
+            master: MasterOpts {
+                size: largest.min(DEFAULT_SIZE_MAX),
+                normal_depth_pct,
+                ..MasterOpts::default()
+            },
             parallax: ParallaxOpts::default(),
             normal_green: Green::Directx,
             ao: AoSettings::default(),
             crevice: None,
             curvature: CurvatureOpts::default(),
             // Height data starts unticked: few people save it, and it is made for the other maps either way.
-            ticks: Ticks { height: false, parallax: true, normal: height_in, ao: true, curvature: false, cavity: false },
+            ticks: Ticks {
+                height: false,
+                parallax: true,
+                normal: height_in,
+                ao: true,
+                curvature: false,
+                cavity: false,
+            },
         }
     }
 
@@ -89,7 +108,13 @@ impl Settings {
     /// The marker settings of output `out`: the master's options, the green used, and that output's own options.
     /// `width` is the master's width, which the default crevice follows.
     pub fn json(&self, out: MapKind, report: &MasterReport, width: u32) -> Value {
-        let green = |g: Green| if g == Green::Opengl { "opengl" } else { "directx" };
+        let green = |g: Green| {
+            if g == Green::Opengl {
+                "opengl"
+            } else {
+                "directx"
+            }
+        };
         let p = &self.parallax;
         let output = match out {
             MapKind::HeightData => json!({}),
@@ -103,9 +128,15 @@ impl Settings {
             MapKind::Ao => json!({
                 "reach": self.ao.reach, "darkness": self.ao.darkness, "surface_depth": self.ao.surface_depth,
             }),
-            MapKind::Curvature => json!({ "line_texels": self.curvature.line_texels, "contrast": self.curvature.contrast }),
-            MapKind::Cavity => json!({ "crevice_texels": self.crevice_at(width), "surface_depth": self.ao.surface_depth }),
-            MapKind::Rnm | MapKind::Cube | MapKind::Roughness => unreachable!("RNM, Cube and Roughness are not From normal outputs"),
+            MapKind::Curvature => {
+                json!({ "line_texels": self.curvature.line_texels, "contrast": self.curvature.contrast })
+            }
+            MapKind::Cavity => {
+                json!({ "crevice_texels": self.crevice_at(width), "surface_depth": self.ao.surface_depth })
+            }
+            MapKind::Rnm | MapKind::Cube | MapKind::Roughness => {
+                unreachable!("RNM, Cube and Roughness are not From normal outputs")
+            }
         };
         json!({
             "size": self.master.size,
@@ -138,9 +169,21 @@ mod tests {
         assert_eq!(n.master.size, 2048); // the source's size, at most 2048: a full 4K AO takes 5 to 12 s (spike 6)
         assert_eq!((n.master.flatten, n.master.edges), (0.3, Edges::Repeats));
         // Height data starts unticked: few people save it.
-        assert!(!n.ticks.height && n.ticks.parallax && n.ticks.ao && !n.ticks.normal && !n.ticks.curvature && !n.ticks.cavity);
+        assert!(
+            !n.ticks.height
+                && n.ticks.parallax
+                && n.ticks.ao
+                && !n.ticks.normal
+                && !n.ticks.curvature
+                && !n.ticks.cavity
+        );
         assert_eq!(Settings::for_source(&Kind::Normal, (8, 8)).master.size, 8);
-        let h = Settings::for_source(&Kind::Height { span_texels: Some(20.48) }, (2048, 2048));
+        let h = Settings::for_source(
+            &Kind::Height {
+                span_texels: Some(20.48),
+            },
+            (2048, 2048),
+        );
         assert!(h.ticks.normal && !h.ticks.height); // a height file is already the master
         assert!((h.master.normal_depth_pct - 1.0).abs() < 1e-6); // 20.48 / 2048 = 1 %
         let unmarked = Settings::for_source(&Kind::Height { span_texels: None }, (512, 512));
@@ -149,7 +192,12 @@ mod tests {
 
     #[test]
     fn a_height_job_always_takes_its_depth_from_the_slider() {
-        assert_eq!(Settings::job_kind(&Kind::Height { span_texels: Some(9.0) }), Kind::Height { span_texels: None });
+        assert_eq!(
+            Settings::job_kind(&Kind::Height {
+                span_texels: Some(9.0)
+            }),
+            Kind::Height { span_texels: None }
+        );
         assert_eq!(Settings::job_kind(&Kind::Normal), Kind::Normal);
     }
 
@@ -163,7 +211,11 @@ mod tests {
     #[test]
     fn the_marker_json_holds_the_master_and_that_output_only() {
         let s = Settings::for_source(&Kind::Normal, (1024, 1024));
-        let r = MasterReport { green: Green::Opengl, green_guessed: true, ..Default::default() };
+        let r = MasterReport {
+            green: Green::Opengl,
+            green_guessed: true,
+            ..Default::default()
+        };
         let j = s.json(MapKind::Parallax, &r, 1024);
         assert_eq!(j["size"], 1024);
         assert_eq!(j["edges"], "repeats");
@@ -171,7 +223,12 @@ mod tests {
         assert_eq!(j["green_guessed"], true);
         assert_eq!(j["output"]["depth"], serde_json::json!(0.9f32));
         assert_eq!(j["output"]["flat"], "mid-grey");
-        assert!(s.json(MapKind::Ao, &r, 1024)["output"].get("depth").is_none());
-        assert_eq!(s.json(MapKind::Cavity, &r, 1024)["output"]["crevice_texels"], serde_json::json!(8.0f32)); // 1024/128
+        assert!(s.json(MapKind::Ao, &r, 1024)["output"]
+            .get("depth")
+            .is_none());
+        assert_eq!(
+            s.json(MapKind::Cavity, &r, 1024)["output"]["crevice_texels"],
+            serde_json::json!(8.0f32)
+        ); // 1024/128
     }
 }

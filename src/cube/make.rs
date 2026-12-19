@@ -1,10 +1,10 @@
 //! `cone` copied from Tessalith's `crates/engine/src/cube/sample.rs` (`blur`); the rest is new.
 //! Six faces to the `_e.png` strip: face size, cone blur and the game-gamma 6:1 layout.
 use super::import::build;
-use engine::cube::sample::{fetch, mip_chain, resample};
-use engine::cube::{cube_dir, Cube};
-use engine::dds::full_chain_len;
-use engine::ops::linear_to_game_gamma;
+use texcore::cube::sample::{fetch, mip_chain, resample};
+use texcore::cube::{cube_dir, Cube};
+use texcore::dds::full_chain_len;
+use texcore::transfer::linear_to_game_gamma;
 
 /// The written face edge: 128 for a sharp reflection, 64 once Reflection softness reaches 0.1, never above the
 /// source's cell (rounded down to a power of two) and never below 4.
@@ -26,7 +26,10 @@ fn cone(c: &Cube, amount: f64) -> Cube {
     // A face spans 90 degrees, so a level of size m has texels about (pi/2)/m wide. 1e-4 slack: at amount 1 the
     // size-8 level sits exactly on the bound.
     let fits = |m: u32| std::f32::consts::FRAC_PI_2 / m as f32 <= theta / 4.0 * 1.0001;
-    let level = (0..full_chain_len(c.size, c.size)).take_while(|&k| fits((c.size >> k).max(1))).last().unwrap_or(0);
+    let level = (0..full_chain_len(c.size, c.size))
+        .take_while(|&k| fits((c.size >> k).max(1)))
+        .last()
+        .unwrap_or(0);
     let coarse;
     let src = if level == 0 {
         c
@@ -57,12 +60,19 @@ fn cone(c: &Cube, amount: f64) -> Cube {
     build(c.size, |f, x, y| {
         let d = cube_dir(f, x, y, c.size);
         // Orthonormal tangent basis around d.
-        let a = if d[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+        let a = if d[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
         let t1 = normalize(cross(d, a));
         let t2 = cross(d, t1);
         let mut sum = [0.0f32; 4];
         for &(cs, a, b, w) in &table {
-            let p = fetch(src, std::array::from_fn(|k| cs * d[k] + a * t1[k] + b * t2[k]));
+            let p = fetch(
+                src,
+                std::array::from_fn(|k| cs * d[k] + a * t1[k] + b * t2[k]),
+            );
             for ch in 0..4 {
                 sum[ch] += w * p[ch];
             }
@@ -72,7 +82,11 @@ fn cone(c: &Cube, amount: f64) -> Cube {
 }
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 fn normalize(v: [f32; 3]) -> [f32; 3] {
@@ -117,7 +131,12 @@ pub fn strip(c: &Cube) -> (u32, u32, Vec<[f32; 4]>) {
         for f in &c.faces {
             for x in 0..n {
                 let p = f.at(x, y);
-                px.push([linear_to_game_gamma(p[0]), linear_to_game_gamma(p[1]), linear_to_game_gamma(p[2]), 1.0]);
+                px.push([
+                    linear_to_game_gamma(p[0]),
+                    linear_to_game_gamma(p[1]),
+                    linear_to_game_gamma(p[2]),
+                    1.0,
+                ]);
             }
         }
     }
@@ -127,9 +146,9 @@ pub fn strip(c: &Cube) -> (u32, u32, Vec<[f32; 4]>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::cube::Cube;
-    use engine::image::Rgba32F;
-    use engine::ops::linear_to_game_gamma;
+    use texcore::cube::Cube;
+    use texcore::image::Rgba32F;
+    use texcore::transfer::linear_to_game_gamma;
 
     fn cube_from(n: u32, f: impl Fn(usize, u32, u32) -> [f32; 4]) -> Cube {
         Cube {
@@ -196,7 +215,13 @@ mod tests {
     #[test]
     fn a_large_soft_cube_is_blurred_small_and_comes_back_full_size() {
         // One bright texel, so a full-size blur differs from the small one.
-        let c = cube_from(16, |f, x, y| if (f, x, y) == (0, 5, 9) { [50.0, 40.0, 30.0, 1.0] } else { [0.1, 0.1, 0.1, 1.0] });
+        let c = cube_from(16, |f, x, y| {
+            if (f, x, y) == (0, 5, 9) {
+                [50.0, 40.0, 30.0, 1.0]
+            } else {
+                [0.1, 0.1, 0.1, 1.0]
+            }
+        });
         let id = |d: [f32; 3]| d;
         let got = blur_capped(&c, 0.5, 8);
         assert_eq!(got.size, 16);
@@ -207,25 +232,46 @@ mod tests {
     #[test]
     fn shrinking_8_to_1_averages_every_texel() {
         // A lone bright texel at a block corner, where one 8:1 resample's taps never land.
-        let c = cube_from(16, |f, x, y| if (f, x, y) == (0, 0, 0) { [64.0, 64.0, 64.0, 1.0] } else { [0.0, 0.0, 0.0, 1.0] });
+        let c = cube_from(16, |f, x, y| {
+            if (f, x, y) == (0, 0, 0) {
+                [64.0, 64.0, 64.0, 1.0]
+            } else {
+                [0.0, 0.0, 0.0, 1.0]
+            }
+        });
         let s = shrink(&c, 2);
         assert_eq!(s.size, 2);
-        assert!((s.faces[0].at(0, 0)[0] - 1.0).abs() < 1e-4, "{}", s.faces[0].at(0, 0)[0]);
+        assert!(
+            (s.faces[0].at(0, 0)[0] - 1.0).abs() < 1e-4,
+            "{}",
+            s.faces[0].at(0, 0)[0]
+        );
     }
 
     #[test]
     fn bright_sources_clip_and_stay_finite() {
         let mut c = cube_from(4, |_, _, _| [1e6, 1e6, 1e6, 1.0]);
-        crate::cube::adjust::tone(&mut c, &crate::cube::Settings { brightness: 10.0, ..Default::default() });
+        crate::cube::adjust::tone(
+            &mut c,
+            &crate::cube::Settings {
+                brightness: 10.0,
+                ..Default::default()
+            },
+        );
         let (w, h, px) = strip(&c);
         assert_eq!((w, h, px.len()), (24, 4, 96));
-        assert!(px.iter().flatten().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+        assert!(px
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
     }
 
     #[test]
     fn the_strip_puts_face_k_at_column_k_n() {
         let n = 4;
-        let c = cube_from(n, |k, _, _| [k as f32 / 8.0, k as f32 / 8.0, k as f32 / 8.0, 0.3]);
+        let c = cube_from(n, |k, _, _| {
+            [k as f32 / 8.0, k as f32 / 8.0, k as f32 / 8.0, 0.3]
+        });
         let (w, h, px) = strip(&c);
         assert_eq!((w, h), (6 * n, n));
         for k in 0..6u32 {

@@ -3,13 +3,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::Arc;
+use texalith::export::Planned;
 use texalith::export::Verdict;
 use texalith::from_normal::files;
 use texalith::from_normal::open::{open, Opened};
 use texalith::from_normal::settings::{Settings, Ticks};
 use texalith::from_normal::worker::{compute, Cache, Job, Outputs};
 use texalith::marker::{self, MapKind};
-use texalith::export::Planned;
 use texalith::save::{self, plan, review};
 
 fn temp(name: &str) -> PathBuf {
@@ -77,13 +77,23 @@ fn the_plan_names_and_marks_each_ticked_output() {
     let out = outputs(&o, &s);
     let p = plan(&o, &s, &out, &d);
     let paths: Vec<_> = p.iter().map(|(_, pl)| pl.path.clone()).collect();
-    assert_eq!(paths, vec![d.join("rock_height.png"), d.join("rock_parallax.png"), d.join("rock_ao.png")]);
+    assert_eq!(
+        paths,
+        vec![
+            d.join("rock_height.png"),
+            d.join("rock_parallax.png"),
+            d.join("rock_ao.png")
+        ]
+    );
     for (kind, pl) in &p {
         let m = marker::read(&pl.bytes).unwrap();
         assert_eq!(m.kind, *kind);
         assert_eq!(m.settings, s.json(*kind, &out.report, out.size.0));
     }
-    assert_eq!(marker::read(&p[0].1.bytes).unwrap().span_texels, Some(out.height.1));
+    assert_eq!(
+        marker::read(&p[0].1.bytes).unwrap().span_texels,
+        Some(out.height.1)
+    );
     fs::remove_dir_all(&d).unwrap();
 }
 
@@ -92,7 +102,14 @@ fn an_unticked_height_still_ties_the_parallax_to_its_master() {
     let d = temp("tie");
     let o = opened(&d);
     let mut s = Settings::for_source(&o.kind, (64, 64));
-    s.ticks = Ticks { height: false, parallax: true, normal: false, ao: false, curvature: false, cavity: false };
+    s.ticks = Ticks {
+        height: false,
+        parallax: true,
+        normal: false,
+        ao: false,
+        curvature: false,
+        cavity: false,
+    };
     let out = outputs(&o, &s);
     let p = plan(&o, &s, &out, &d);
     assert_eq!(p.len(), 1);
@@ -105,7 +122,10 @@ fn an_unticked_height_still_ties_the_parallax_to_its_master() {
         None,
     );
     let master = marker::read(&h).unwrap().pixels_sha256;
-    assert_eq!(marker::read(&p[0].1.bytes).unwrap().master_sha256, Some(master));
+    assert_eq!(
+        marker::read(&p[0].1.bytes).unwrap().master_sha256,
+        Some(master)
+    );
     fs::remove_dir_all(&d).unwrap();
 }
 
@@ -122,13 +142,23 @@ fn only_foreign_unreadable_or_source_rows_open_the_dialog() {
     assert!(r.needs_dialog() && r.backup);
     let ao = r.rows.iter().find(|row| row.kind == MapKind::Ao).unwrap();
     assert!(matches!(ao.verdict, Verdict::Foreign) && !ao.overwrite);
-    assert_eq!(ao.reason.as_deref(), Some("Not made by Texalith, or its marker was removed"));
+    assert_eq!(
+        ao.reason.as_deref(),
+        Some("Not made by Texalith, or its marker was removed")
+    );
 
     let ours = &plan(&o, &s, &out, &d)[0].1.bytes;
-    let edited = png_with(&[7, 9], Some(serde_json::to_string(&marker::read(ours).unwrap()).unwrap()));
+    let edited = png_with(
+        &[7, 9],
+        Some(serde_json::to_string(&marker::read(ours).unwrap()).unwrap()),
+    );
     fs::write(d.join("rock_height.png"), edited).unwrap();
     let r = review(plan(&o, &s, &out, &d), std::slice::from_ref(&o.path));
-    let h = r.rows.iter().find(|row| row.kind == MapKind::HeightData).unwrap();
+    let h = r
+        .rows
+        .iter()
+        .find(|row| row.kind == MapKind::HeightData)
+        .unwrap();
     assert_eq!(h.reason.as_deref(), Some("Made by Texalith, then changed"));
     fs::remove_dir_all(&d).unwrap();
 }
@@ -148,10 +178,16 @@ fn a_kept_row_is_not_written_and_an_overwritten_one_is_backed_up() {
     assert!(d.join("rock_height.png").exists());
 
     let mut r = review(plan(&o, &s, &out, &d), std::slice::from_ref(&o.path));
-    r.rows.iter_mut().filter(|row| row.kind == MapKind::Ao).for_each(|row| row.overwrite = true);
+    r.rows
+        .iter_mut()
+        .filter(|row| row.kind == MapKind::Ao)
+        .for_each(|row| row.overwrite = true);
     r.write().unwrap();
     assert_ne!(fs::read(d.join("rock_ao.png")).unwrap(), old);
-    assert_eq!(fs::read(d.join("_sdc").join("texalith-backup").join("rock_ao.png")).unwrap(), old);
+    assert_eq!(
+        fs::read(d.join("_sdc").join("texalith-backup").join("rock_ao.png")).unwrap(),
+        old
+    );
     fs::remove_dir_all(&d).unwrap();
 }
 
@@ -168,7 +204,10 @@ fn a_failed_write_reports_the_path_and_leaves_no_partial_set() {
     fs::set_permissions(&ao, perms.clone()).unwrap();
 
     let mut r = review(plan(&o, &s, &out, &d), std::slice::from_ref(&o.path));
-    r.rows.iter_mut().filter(|row| row.kind == MapKind::Ao).for_each(|row| row.overwrite = true);
+    r.rows
+        .iter_mut()
+        .filter(|row| row.kind == MapKind::Ao)
+        .for_each(|row| row.overwrite = true);
     let e = r.write().unwrap_err();
     assert!(e.contains("rock_ao.png"), "{e}");
     assert!(!d.join("rock_height.png").exists() && !d.join("rock_parallax.png").exists());
@@ -180,7 +219,11 @@ fn a_failed_write_reports_the_path_and_leaves_no_partial_set() {
 }
 
 /// Polls until the save has ended.
-fn finish(saving: &mut Option<save::Saving>, review: &mut Option<save::Review>, status: &mut Option<Result<String, String>>) {
+fn finish(
+    saving: &mut Option<save::Saving>,
+    review: &mut Option<save::Review>,
+    status: &mut Option<Result<String, String>>,
+) {
     let start = std::time::Instant::now();
     while saving.is_some() {
         assert!(start.elapsed().as_secs() < 60, "the save never finished");
@@ -197,7 +240,10 @@ fn say() -> save::Say {
 fn a_save_runs_on_its_own_thread_and_reports_when_polled() {
     let d = temp("thread");
     let path = d.join("x_ao.png");
-    let planned = Planned { path: path.clone(), bytes: png_with(&[1, 2], None) };
+    let planned = Planned {
+        path: path.clone(),
+        bytes: png_with(&[1, 2], None),
+    };
     let (gate, wait) = std::sync::mpsc::channel::<()>();
     let ctx = eframe::egui::Context::default();
     let mut saving = Some(save::start(&ctx, vec![], say(), move || {
@@ -206,7 +252,10 @@ fn a_save_runs_on_its_own_thread_and_reports_when_polled() {
     }));
     let (mut review, mut status) = (None, None);
     save::poll(&mut saving, &mut review, &mut status);
-    assert!(saving.is_some() && status.is_none() && !path.exists(), "the caller does not wait for the encode");
+    assert!(
+        saving.is_some() && status.is_none() && !path.exists(),
+        "the caller does not wait for the encode"
+    );
     gate.send(()).unwrap();
     finish(&mut saving, &mut review, &mut status);
     assert_eq!(status, Some(Ok("1 written, 0 kept".into())));
@@ -220,8 +269,20 @@ fn a_save_that_needs_a_choice_comes_back_as_a_review_with_nothing_written() {
     let old = png_with(&[10, 20], None);
     fs::write(d.join("x_ao.png"), &old).unwrap();
     let plan = vec![
-        (MapKind::HeightData, Planned { path: d.join("x_height.png"), bytes: png_with(&[1, 2], None) }),
-        (MapKind::Ao, Planned { path: d.join("x_ao.png"), bytes: png_with(&[3, 4], None) }),
+        (
+            MapKind::HeightData,
+            Planned {
+                path: d.join("x_height.png"),
+                bytes: png_with(&[1, 2], None),
+            },
+        ),
+        (
+            MapKind::Ao,
+            Planned {
+                path: d.join("x_ao.png"),
+                bytes: png_with(&[3, 4], None),
+            },
+        ),
     ];
     let ctx = eframe::egui::Context::default();
     let mut saving = Some(save::start(&ctx, vec![], say(), move || plan));
@@ -242,10 +303,15 @@ fn a_save_that_needs_a_choice_comes_back_as_a_review_with_nothing_written() {
 #[test]
 fn closing_waits_for_a_running_save() {
     let (gate, held) = std::sync::mpsc::channel::<()>();
-    let _saving = save::start(&eframe::egui::Context::default(), vec![], say(), move || {
-        let _ = held.recv();
-        vec![]
-    });
+    let _saving = save::start(
+        &eframe::egui::Context::default(),
+        vec![],
+        say(),
+        move || {
+            let _ = held.recv();
+            vec![]
+        },
+    );
     let done = Arc::new(AtomicBool::new(false));
     let flag = done.clone();
     // What main does after the window has closed.
@@ -254,8 +320,82 @@ fn closing_waits_for_a_running_save() {
         flag.store(true, std::sync::atomic::Ordering::SeqCst);
     });
     std::thread::sleep(std::time::Duration::from_millis(100));
-    assert!(!done.load(std::sync::atomic::Ordering::SeqCst), "the process would have ended in the middle of a save");
+    assert!(
+        !done.load(std::sync::atomic::Ordering::SeqCst),
+        "the process would have ended in the middle of a save"
+    );
     gate.send(()).unwrap();
     waiter.join().unwrap();
     assert!(done.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[test]
+fn plan_only_parallax_matches_full_plan_master_hash() {
+    let d = temp("plan-only-parallax");
+    let o = opened(&d);
+    let mut s = with_height(&o);
+    s.ticks.height = true;
+    s.ticks.parallax = true;
+    let out = outputs(&o, &s);
+
+    let full = plan(&o, &s, &out, &d);
+    let want_hash = marker::read(
+        &full
+            .iter()
+            .find(|(k, _)| *k == MapKind::Parallax)
+            .unwrap()
+            .1
+            .bytes,
+    )
+    .unwrap()
+    .master_sha256;
+
+    let only_p = save::plan_only(&o, &s, &out, &d, Some(MapKind::Parallax));
+    assert_eq!(only_p.len(), 1);
+    assert_eq!(only_p[0].0, MapKind::Parallax);
+    assert_eq!(
+        marker::read(&only_p[0].1.bytes).unwrap().master_sha256,
+        want_hash
+    );
+
+    s.ticks.height = false;
+    let no_h = plan(&o, &s, &out, &d);
+    assert!(!no_h.iter().any(|(k, _)| *k == MapKind::HeightData));
+    assert_eq!(
+        marker::read(
+            &no_h
+                .iter()
+                .find(|(k, _)| *k == MapKind::Parallax)
+                .unwrap()
+                .1
+                .bytes
+        )
+        .unwrap()
+        .master_sha256,
+        want_hash
+    );
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn start_write_reports_live_kept_when_target_becomes_source() {
+    let d = temp("live-kept");
+    let ctx = eframe::egui::Context::default();
+    let target = d.join("out.png");
+    fs::write(&target, b"existing-source").unwrap();
+    let p = vec![(
+        MapKind::Ao,
+        Planned {
+            path: target.clone(),
+            bytes: b"new-bytes".to_vec(),
+        },
+    )];
+    let r = review(p, &[]);
+    let mut saving = Some(save::start_write(&ctx, r, vec![target]));
+    // Re-run with says_one so we verify the (0, 1) kept wording, not (0, 0) "already matches".
+    let mut review_slot = None;
+    let mut status = None;
+    finish(&mut saving, &mut review_slot, &mut status);
+    assert_eq!(status, Some(Ok("0 written, 1 kept".into())));
+    fs::remove_dir_all(&d).unwrap();
 }

@@ -39,7 +39,10 @@ struct Strip {
     upside_down: bool,
 }
 
-const CONTRACT: Strip = Strip { order: [0, 1, 2, 3, 4, 5], upside_down: false };
+const CONTRACT: Strip = Strip {
+    order: [0, 1, 2, 3, 4, 5],
+    upside_down: false,
+};
 
 fn strip_bytes(n: u32, depth: Depth, s: Strip) -> Vec<u8> {
     let mut out = vec![];
@@ -60,7 +63,14 @@ fn strip_bytes(n: u32, depth: Depth, s: Strip) -> Vec<u8> {
 }
 
 /// Written with the `png` crate, as the app will: `image` cannot write the marker chunk.
-fn write_png(path: &Path, (w, h): (u32, u32), color: png::ColorType, depth: Depth, px: &[u8], marker: Option<&str>) {
+fn write_png(
+    path: &Path,
+    (w, h): (u32, u32),
+    color: png::ColorType,
+    depth: Depth,
+    px: &[u8],
+    marker: Option<&str>,
+) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
     let mut e = png::Encoder::new(file, w, h);
@@ -77,12 +87,21 @@ fn write_png(path: &Path, (w, h): (u32, u32), color: png::ColorType, depth: Dept
 }
 
 fn write_strip(path: &Path, n: u32, depth: Depth, s: Strip, marker: Option<&str>) {
-    write_png(path, (6 * n, n), png::ColorType::Rgb, depth, &strip_bytes(n, depth, s), marker);
+    write_png(
+        path,
+        (6 * n, n),
+        png::ColorType::Rgb,
+        depth,
+        &strip_bytes(n, depth, s),
+        marker,
+    );
 }
 
 /// A clean folder for one test, with `in` holding its inputs.
 fn folder(test: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cube_contract").join(test);
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("cube_contract")
+        .join(test);
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("in")).unwrap();
     d
@@ -111,7 +130,11 @@ fn convert(dir: &Path, out: &str, target: Target, sets: &[&str]) -> Converted {
         .unwrap_or_else(|| panic!("no job writes {out}: {:#?}", plan.jobs))
         .clone();
     let summary = engine.run(plan, &rep, &CancelToken::default()).unwrap();
-    Converted { job, summary, log: sink.take() }
+    Converted {
+        job,
+        summary,
+        log: sink.take(),
+    }
 }
 
 fn dds(job: &ResolvedJob) -> DdsFile {
@@ -154,18 +177,37 @@ fn a_strip_in_any_folder_becomes_a_bc7_unorm_cube_with_all_its_mips() {
     for target in [Target::Cs, Target::Vanilla] {
         let d = folder("default");
         // Not under `textures`, and no other map beside it.
-        write_strip(&d.join("in/anything/chrome_e.png"), 64, Depth::Eight, CONTRACT, NO_MARKER);
+        write_strip(
+            &d.join("in/anything/chrome_e.png"),
+            64,
+            Depth::Eight,
+            CONTRACT,
+            NO_MARKER,
+        );
         let c = convert(&d, "chrome_e.dds", target, &[]);
         assert_eq!(c.job.status, JobStatus::Ready, "{:#?}", c.job.warnings);
         assert_eq!(c.job.cube.as_ref().unwrap().layout, CubeLayout::Hstrip);
-        assert_eq!((c.summary.converted, c.summary.failed, c.summary.validation_failed), (1, 0, 0), "{:#?}", c.log);
+        assert_eq!(
+            (
+                c.summary.converted,
+                c.summary.failed,
+                c.summary.validation_failed
+            ),
+            (1, 0, 0),
+            "{:#?}",
+            c.log
+        );
 
         let bytes = std::fs::read(&c.job.output).unwrap();
         let f = read_dds(&bytes).unwrap();
         assert!(f.is_cubemap);
         assert_eq!((f.width, f.height, f.mip_count), (64, 64, 7));
         assert_eq!(f.caps2, 0xFE00, "all six faces");
-        assert_eq!((u32_at(&bytes, 128), u32_at(&bytes, 136)), (98, 4), "DXGI 98 is BC7 UNORM, misc 4 is a cube");
+        assert_eq!(
+            (u32_at(&bytes, 128), u32_at(&bytes, 136)),
+            (98, 4),
+            "DXGI 98 is BC7 UNORM, misc 4 is a cube"
+        );
         assert_eq!(inspect_issues("chrome_e.dds", &f), Vec::<String>::new());
         // The default path encodes, so close instead of exact, but enough to catch a face in the wrong place.
         let worst = worst_error(&f, 64);
@@ -199,10 +241,20 @@ fn the_tabs_own_strip_lands_every_texel_on_its_direction() {
         img
     });
     let c = engine::cube::Cube { size: n, faces };
-    let src = texalith::from_normal::files::Source { path: "C:/in/chrome.hdr".into(), sha256: "00".into() };
-    let s = texalith::cube::Settings { source: Some(texalith::cube::SourceType::Panorama), ..Default::default() };
+    let src = texalith::from_normal::files::Source {
+        path: "C:/in/chrome.hdr".into(),
+        sha256: "00".into(),
+    };
+    let s = texalith::cube::Settings {
+        source: Some(texalith::cube::SourceType::Panorama),
+        ..Default::default()
+    };
     let d = folder("tab");
-    std::fs::write(d.join("in/chrome_e.png"), texalith::cube::files::cube_png(&c, &[("source", &src)], &s)).unwrap();
+    std::fs::write(
+        d.join("in/chrome_e.png"),
+        texalith::cube::files::cube_png(&c, &[("source", &src)], &s),
+    )
+    .unwrap();
     let c = convert(&d, "chrome_e.dds", Target::Cs, &["format=rgba8"]);
     assert_eq!(c.summary.converted, 1, "{:#?}", c.log);
     assert_eq!(worst_error(&dds(&c.job), n), 0);
@@ -212,9 +264,27 @@ fn the_tabs_own_strip_lands_every_texel_on_its_direction() {
 #[test]
 fn a_strip_laid_out_any_other_way_does_not_pass() {
     let wrong = [
-        ("x swapped", Strip { order: [1, 0, 2, 3, 4, 5], upside_down: false }),
-        ("y and z swapped", Strip { order: [0, 1, 4, 5, 2, 3], upside_down: false }),
-        ("upside down", Strip { order: [0, 1, 2, 3, 4, 5], upside_down: true }),
+        (
+            "x swapped",
+            Strip {
+                order: [1, 0, 2, 3, 4, 5],
+                upside_down: false,
+            },
+        ),
+        (
+            "y and z swapped",
+            Strip {
+                order: [0, 1, 4, 5, 2, 3],
+                upside_down: false,
+            },
+        ),
+        (
+            "upside down",
+            Strip {
+                order: [0, 1, 2, 3, 4, 5],
+                upside_down: true,
+            },
+        ),
     ];
     for (name, s) in wrong {
         let d = folder("wrong");
@@ -235,7 +305,14 @@ fn mips_average_in_linear_light_under_the_game_gamma() {
         .flat_map(|v| [v, v, v])
         .collect();
     let d = folder("gamma");
-    write_png(&d.join("in/chrome_e.png"), (6 * n, n), png::ColorType::Rgb, Depth::Eight, &px, NO_MARKER);
+    write_png(
+        &d.join("in/chrome_e.png"),
+        (6 * n, n),
+        png::ColorType::Rgb,
+        Depth::Eight,
+        &px,
+        NO_MARKER,
+    );
     let c = convert(&d, "chrome_e.dds", Target::Cs, &["format=rgba8"]);
     assert_eq!(c.summary.converted, 1, "{:#?}", c.log);
     let f = dds(&c.job);
@@ -253,8 +330,15 @@ fn the_marker_chunk_changes_nothing_in_the_output() {
         let d = folder(test);
         let input = d.join("in/chrome_e.png");
         write_strip(&input, 32, Depth::Eight, CONTRACT, marker);
-        let has_chunk = std::fs::read(&input).unwrap().windows(4).any(|w| w == b"iTXt");
-        assert_eq!(has_chunk, marker.is_some(), "the input must really carry the chunk");
+        let has_chunk = std::fs::read(&input)
+            .unwrap()
+            .windows(4)
+            .any(|w| w == b"iTXt");
+        assert_eq!(
+            has_chunk,
+            marker.is_some(),
+            "the input must really carry the chunk"
+        );
         let c = convert(&d, "chrome_e.dds", Target::Cs, &["format=rgba8"]);
         assert_eq!(c.summary.converted, 1, "{:#?}", c.log);
         std::fs::read(&c.job.output).unwrap()
@@ -268,19 +352,36 @@ fn opaque_alpha_converts_and_real_alpha_stops_the_file() {
     let n = 16;
     let rgba = |alpha: &dyn Fn(usize) -> u8| -> Vec<u8> {
         let rgb = strip_bytes(n, Depth::Eight, CONTRACT);
-        rgb.chunks(3).enumerate().flat_map(|(i, p)| [p[0], p[1], p[2], alpha(i)]).collect()
+        rgb.chunks(3)
+            .enumerate()
+            .flat_map(|(i, p)| [p[0], p[1], p[2], alpha(i)])
+            .collect()
     };
 
     let d = folder("opaque");
     let px = rgba(&|_| 255);
-    write_png(&d.join("in/chrome_e.png"), (6 * n, n), png::ColorType::Rgba, Depth::Eight, &px, NO_MARKER);
+    write_png(
+        &d.join("in/chrome_e.png"),
+        (6 * n, n),
+        png::ColorType::Rgba,
+        Depth::Eight,
+        &px,
+        NO_MARKER,
+    );
     let c = convert(&d, "chrome_e.dds", Target::Cs, &["format=rgba8"]);
     assert_eq!(c.summary.converted, 1, "{:#?}", c.log);
     assert_eq!(worst_error(&dds(&c.job), n), 0);
 
     let d = folder("alpha");
     let px = rgba(&|i| (i % 256) as u8);
-    write_png(&d.join("in/chrome_e.png"), (6 * n, n), png::ColorType::Rgba, Depth::Eight, &px, NO_MARKER);
+    write_png(
+        &d.join("in/chrome_e.png"),
+        (6 * n, n),
+        png::ColorType::Rgba,
+        Depth::Eight,
+        &px,
+        NO_MARKER,
+    );
     let c = convert(&d, "chrome_e.dds", Target::Cs, &[]);
     assert!(
         matches!(&c.job.status, JobStatus::Blocked { codes } if codes.contains(&Code::LossAlphaData)),
@@ -295,7 +396,14 @@ fn the_side_size_range_is_what_the_tab_offers() {
     let flat = |test: &str, n: u32| {
         let d = folder(test);
         let px = vec![128u8; (6 * n * n * 3) as usize];
-        write_png(&d.join("in/chrome_e.png"), (6 * n, n), png::ColorType::Rgb, Depth::Eight, &px, NO_MARKER);
+        write_png(
+            &d.join("in/chrome_e.png"),
+            (6 * n, n),
+            png::ColorType::Rgb,
+            Depth::Eight,
+            &px,
+            NO_MARKER,
+        );
         convert(&d, "chrome_e.dds", Target::Cs, &["format=rgba8"])
     };
     for n in [4, 2048] {
@@ -313,27 +421,62 @@ fn the_side_size_range_is_what_the_tab_offers() {
     let c = flat("side48", 48);
     assert_eq!(c.summary.converted, 1, "{:#?}", c.log);
     assert_eq!(dds(&c.job).width, 32);
-    assert!(c.job.warnings.iter().any(|w| w.code == Code::DimResized), "{:#?}", c.job.warnings);
+    assert!(
+        c.job.warnings.iter().any(|w| w.code == Code::DimResized),
+        "{:#?}",
+        c.job.warnings
+    );
 }
 
 /// All of Texalith's exports go in one folder, so the strip has to survive its neighbours.
 #[test]
 fn the_other_exports_beside_the_strip_leave_it_a_cube() {
     let d = folder("neighbours");
-    write_strip(&d.join("in/chrome_e.png"), 32, Depth::Eight, CONTRACT, NO_MARKER);
-    for name in ["chrome_n", "chrome_height", "chrome_parallax", "chrome_ao", "chrome_curvature", "chrome_cavity"] {
+    write_strip(
+        &d.join("in/chrome_e.png"),
+        32,
+        Depth::Eight,
+        CONTRACT,
+        NO_MARKER,
+    );
+    for name in [
+        "chrome_n",
+        "chrome_height",
+        "chrome_parallax",
+        "chrome_ao",
+        "chrome_curvature",
+        "chrome_cavity",
+    ] {
         let px = vec![128u8; 32 * 32 * 3];
-        write_png(&d.join(format!("in/{name}.png")), (32, 32), png::ColorType::Rgb, Depth::Eight, &px, NO_MARKER);
+        write_png(
+            &d.join(format!("in/{name}.png")),
+            (32, 32),
+            png::ColorType::Rgb,
+            Depth::Eight,
+            &px,
+            NO_MARKER,
+        );
     }
     let c = convert(&d, "chrome_e.dds", Target::Cs, &["format=rgba8"]);
-    assert_eq!(c.job.cube.as_ref().unwrap().layout, CubeLayout::Hstrip, "{:#?}", c.job.warnings);
+    assert_eq!(
+        c.job.cube.as_ref().unwrap().layout,
+        CubeLayout::Hstrip,
+        "{:#?}",
+        c.job.warnings
+    );
     assert_eq!(worst_error(&dds(&c.job), 32), 0, "{:#?}", c.log);
 }
 
 #[test]
 fn the_base_name_decides_nothing_but_the_output_name() {
     let d = folder("names");
-    write_strip(&d.join("in/My Odd.Name 01_e.png"), 16, Depth::Eight, CONTRACT, NO_MARKER);
+    write_strip(
+        &d.join("in/My Odd.Name 01_e.png"),
+        16,
+        Depth::Eight,
+        CONTRACT,
+        NO_MARKER,
+    );
     let c = convert(&d, "My Odd.Name 01_e.dds", Target::Cs, &[]);
     assert_eq!(c.summary.converted, 1, "{:#?}", c.log);
     assert!(dds(&c.job).is_cubemap);

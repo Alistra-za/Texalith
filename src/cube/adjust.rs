@@ -1,10 +1,10 @@
 //! The Advanced steps on a linear-light cube: Turn, Mirror and Ground are copied from Tessalith's
 //! `crates/engine/src/cube/filter.rs` (`yaw`, `mirror`, `ground_fill`); `tone` is new. Alpha is never changed.
 use super::{Ground, Settings};
-use engine::cube::sample::resample;
-use engine::cube::world::{to_cube, to_world};
-use engine::cube::{cube_dir, Cube};
-use engine::ops::game_gamma_to_linear;
+use texcore::cube::sample::resample;
+use texcore::cube::world::{to_cube, to_world};
+use texcore::cube::{cube_dir, Cube};
+use texcore::transfer::game_gamma_to_linear;
 
 // Copied from Tessalith `cube/filter.rs` (`yaw`).
 /// The cube turned `degrees` about world up, positive clockwise seen from above (Skyrim's heading sense: 90 moves
@@ -139,11 +139,11 @@ pub fn tone(c: &mut Cube, s: &Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::cube::sample::fetch;
-    use engine::cube::world::{to_cube, to_world};
-    use engine::cube::{cube_dir, dir_to_face};
-    use engine::image::Rgba32F;
-    use engine::ops::{game_gamma_to_linear, linear_to_game_gamma};
+    use texcore::cube::sample::fetch;
+    use texcore::cube::world::{to_cube, to_world};
+    use texcore::cube::{cube_dir, dir_to_face};
+    use texcore::image::Rgba32F;
+    use texcore::transfer::{game_gamma_to_linear, linear_to_game_gamma};
 
     fn flat(rgb: [f32; 3]) -> Cube {
         let faces = std::array::from_fn(|_| Rgba32F::new(4, 4, [rgb[0], rgb[1], rgb[2], 0.7]));
@@ -151,7 +151,10 @@ mod tests {
     }
 
     fn flat_size(size: u32, v: f32) -> Cube {
-        Cube { size, faces: std::array::from_fn(|_| Rgba32F::new(size, size, [v, v, v, 1.0])) }
+        Cube {
+            size,
+            faces: std::array::from_fn(|_| Rgba32F::new(size, size, [v, v, v, 1.0])),
+        }
     }
 
     fn colour_code(c: &mut Cube, rgb: [u8; 3], h: f64) {
@@ -168,7 +171,9 @@ mod tests {
     }
 
     fn texels(size: u32) -> impl Iterator<Item = (usize, usize, f64)> {
-        (0..6).flat_map(move |f| (0..size * size).map(move |i| (f, i as usize, elevation(f, i % size, i / size, size))))
+        (0..6).flat_map(move |f| {
+            (0..size * size).map(move |i| (f, i as usize, elevation(f, i % size, i / size, size)))
+        })
     }
 
     fn luma(p: [f32; 4]) -> f32 {
@@ -246,9 +251,15 @@ mod tests {
             size: 4,
             faces: std::array::from_fn(|k| Rgba32F::new(4, 4, [0.1 * k as f32, 0.2, 0.3, 0.5])),
         };
-        tone(&mut c, &Settings { brightness: 1.0, ..settings() });
-        for k in 0..6 {
-            for p in &c.faces[k].px {
+        tone(
+            &mut c,
+            &Settings {
+                brightness: 1.0,
+                ..settings()
+            },
+        );
+        for (k, face) in c.faces.iter().enumerate() {
+            for p in &face.px {
                 assert_eq!(*p, [0.2 * k as f32, 0.4, 0.6, 0.5], "face {k}");
             }
         }
@@ -256,7 +267,10 @@ mod tests {
 
     #[test]
     fn rolloff_keeps_a_bright_sun_finite_and_at_most_white() {
-        let s = Settings { rolloff: Some(4.0), ..settings() };
+        let s = Settings {
+            rolloff: Some(4.0),
+            ..settings()
+        };
         let mut c = flat([1000.0, 900.0, 800.0]);
         tone(&mut c, &s);
         for p in c.faces.iter().flat_map(|f| &f.px) {
@@ -277,7 +291,13 @@ mod tests {
     fn a_sun_at_the_loaders_cap_stays_white_through_every_tone_step() {
         // What `open::finite` makes of an infinite texel, at the hardest settings for it.
         let sun = crate::cube::open::SUN;
-        let s = Settings { brightness: 4.0, rolloff: Some(0.5), colour: 0.5, tint: [200, 255, 255], ..settings() };
+        let s = Settings {
+            brightness: 4.0,
+            rolloff: Some(0.5),
+            colour: 0.5,
+            tint: [200, 255, 255],
+            ..settings()
+        };
         let mut c = flat([sun, sun, sun]);
         tone(&mut c, &s);
         let p = c.faces[0].px[0];
@@ -288,11 +308,26 @@ mod tests {
     #[test]
     fn colour_strength_zero_is_grey_and_stays_positive() {
         let mut c = flat([0.8, 0.2, 0.1]);
-        tone(&mut c, &Settings { colour: 0.0, ..settings() });
+        tone(
+            &mut c,
+            &Settings {
+                colour: 0.0,
+                ..settings()
+            },
+        );
         let p = c.faces[0].px[0];
-        assert!((p[0] - p[1]).abs() < 1e-6 && (p[1] - p[2]).abs() < 1e-6, "{p:?}");
+        assert!(
+            (p[0] - p[1]).abs() < 1e-6 && (p[1] - p[2]).abs() < 1e-6,
+            "{p:?}"
+        );
         let mut c = flat([1.0, 0.0, 0.0]);
-        tone(&mut c, &Settings { colour: 2.0, ..settings() });
+        tone(
+            &mut c,
+            &Settings {
+                colour: 2.0,
+                ..settings()
+            },
+        );
         let p = c.faces[0].px[0];
         assert!(p[..3].iter().all(|&v| v >= 0.0), "{p:?}");
         assert!(p[0] > 1.0, "{p:?}");
@@ -302,7 +337,13 @@ mod tests {
     fn tint_matches_a_game_gamma_multiply() {
         let mut c = flat([0.5, 0.5, 0.5]);
         let d = linear_to_game_gamma(0.5);
-        tone(&mut c, &Settings { tint: [255, 128, 255], ..settings() });
+        tone(
+            &mut c,
+            &Settings {
+                tint: [255, 128, 255],
+                ..settings()
+            },
+        );
         let p = c.faces[0].px[0];
         assert!((linear_to_game_gamma(p[1]) - d * 128.0 / 255.0).abs() < 1e-5);
         assert_eq!(p[0], 0.5);
@@ -313,9 +354,12 @@ mod tests {
 
     #[test]
     fn ground_colour_replaces_the_lower_hemisphere() {
-        let mut c = Cube { size: 16, faces: std::array::from_fn(|_| Rgba32F::new(16, 16, [0.5, 0.5, 0.5, 0.7])) };
+        let mut c = Cube {
+            size: 16,
+            faces: std::array::from_fn(|_| Rgba32F::new(16, 16, [0.5, 0.5, 0.5, 0.7])),
+        };
         colour_code(&mut c, [0, 0, 0], 0.0);
-        let down = dir_to_face(engine::cube::world::UP.map(|v| -v)).0;
+        let down = dir_to_face(to_cube([0.0, 0.0, -1.0])).0;
         assert_eq!(down, 5);
         assert_eq!(c.faces[5].px[8 * 16 + 8], [0.0, 0.0, 0.0, 0.7]);
         assert_eq!(c.faces[4].px[8 * 16 + 8], [0.5, 0.5, 0.5, 0.7]);
@@ -367,7 +411,9 @@ mod tests {
         for (f, i, e) in texels(size) {
             if (19.1..20.9).contains(&e) {
                 let v = c.faces[f].px[i][0];
-                assert!((v - 0.5 * (1.0 - fill_weight(e, 20.0))).abs() < 1e-6 && v > 0.0 && v < 0.5);
+                assert!(
+                    (v - 0.5 * (1.0 - fill_weight(e, 20.0))).abs() < 1e-6 && v > 0.0 && v < 0.5
+                );
                 seen += 1;
             }
         }
@@ -424,7 +470,10 @@ mod tests {
             if e < -1.0 {
                 let want = 0.8 * (1.0 - 0.5 * (-e / 90.0) as f32);
                 let got = c.faces[f].px[i][0];
-                assert!((got - want).abs() < 1e-4 && got > 0.0, "e {e}: {got} vs {want}");
+                assert!(
+                    (got - want).abs() < 1e-4 && got > 0.0,
+                    "e {e}: {got} vs {want}"
+                );
             }
         }
     }

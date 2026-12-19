@@ -49,12 +49,14 @@ fn crop(mut hh: Vec<C>, n: usize, m: usize, s: &Slopes) -> Vec<f64> {
 }
 
 /// Gaussian band limit of the curvature, in texels at the solve size: fixed, there is no radius control.
+#[cfg(test)]
 pub const CURVATURE_SIGMA: f64 = 2.0;
 
 /// The 0.5-centred curvature at `s`'s size: `K̂ = −den·Ĥ` from `solve`'s spectrum (same symbol and relief),
 /// band-limited by `exp(−σ²(ωx² + ωy²)/2)`, `ω = 2π·k̃/N` on the FFT grid (the mirror's 2W × 2H included); stored as
 /// `0.5 − 0.5·clamp(κ/Rκ, −1, 1)` with `Rκ = p99.5(|κ|)`, so peaks (convex) are bright and flat is 0.5 (`Rκ < 1e-12`:
 /// all 0.5).
+#[cfg(test)]
 pub fn curvature(s: &Slopes, wrap: bool, relief: f64) -> Vec<f32> {
     curvature_with(s, wrap, relief, true)
 }
@@ -66,11 +68,19 @@ pub fn curvature_lines(s: &Slopes, wrap: bool, sigma: f64, contrast: f64) -> Vec
 }
 
 /// [`curvature`] over [`solve_with`]'s spectrum.
+#[cfg(test)]
 pub(super) fn curvature_with(s: &Slopes, wrap: bool, relief: f64, nyquist_den: bool) -> Vec<f32> {
     curvature_core(s, wrap, relief, nyquist_den, CURVATURE_SIGMA, 1.0)
 }
 
-fn curvature_core(s: &Slopes, wrap: bool, relief: f64, nyquist_den: bool, sigma: f64, contrast: f64) -> Vec<f32> {
+fn curvature_core(
+    s: &Slopes,
+    wrap: bool,
+    relief: f64,
+    nyquist_den: bool,
+    sigma: f64,
+    contrast: f64,
+) -> Vec<f32> {
     let (mut hh, n, m) = spectrum_with(s, wrap, relief, nyquist_den);
     let axis = |len: usize| -> Vec<(f64, f64)> {
         (0..len)
@@ -141,7 +151,11 @@ fn spectrum_with(s: &Slopes, wrap: bool, relief: f64, nyquist_den: bool) -> (Vec
         }
     };
     let (ex, ey) = (den_axis(n, &dx), den_axis(m, &dy));
-    let lambda = 4.0 * (PI * 8.0 * relief / w as f64).sin().powi(2);
+    let lambda = 4.0
+        * (PI * 8.0 * relief / w as f64)
+            .min(std::f64::consts::FRAC_PI_2)
+            .sin()
+            .powi(2);
     let mut hh = vec![C::default(); n * m];
     for l in 0..m {
         for k in 0..n {
@@ -439,7 +453,10 @@ pub(super) mod tests {
         let s = x_nyquist_line(w, h, eps);
         let amp = |v: &[f64]| v.iter().fold(0.0f64, |a, x| a.max(x.abs()));
         let dy = 2.0 * (PI * 4.0 / h as f64).sin();
-        let (old, new) = (amp(&solve_with(&s, true, 0.0, false)), amp(&solve(&s, true, 0.0)));
+        let (old, new) = (
+            amp(&solve_with(&s, true, 0.0, false)),
+            amp(&solve(&s, true, 0.0)),
+        );
         assert!(
             (old - eps / dy).abs() < 0.05 * eps / dy,
             "unfixed amplitude {old} vs ε/dy {}",
@@ -681,16 +698,25 @@ pub(super) mod tests {
         let s = x_slopes(256, 256, |x| om * (om * x).cos());
         let base = curvature(&s, true, 0.0);
         let same = curvature_lines(&s, true, CURVATURE_SIGMA, 1.0);
-        let d = base.iter().zip(&same).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        let d = base
+            .iter()
+            .zip(&same)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
         assert!(d < 1e-6, "differs by {d}");
         let row = 100 * 256;
         assert!(same[row + 16] > 0.9, "peaks bright");
         let more = curvature_lines(&s, true, CURVATURE_SIGMA, 2.0);
         assert!((more[row + 8] - 0.5).abs() > (base[row + 8] - 0.5).abs() + 0.05);
         // Line thickness: a σ-1 ridge at x = 128 lights more columns under a σ-4 band limit than under σ 1.
-        let s2 = x_slopes(256, 256, |x| -4.0 * (x - 128.0) * (-(x - 128.0).powi(2) / 2.0).exp());
+        let s2 = x_slopes(256, 256, |x| {
+            -4.0 * (x - 128.0) * (-(x - 128.0).powi(2) / 2.0).exp()
+        });
         let lit = |c: &[f32]| c[row..row + 256].iter().filter(|&&v| v > 0.75).count();
-        let (thin, thick) = (lit(&curvature_lines(&s2, true, 1.0, 1.0)), lit(&curvature_lines(&s2, true, 4.0, 1.0)));
+        let (thin, thick) = (
+            lit(&curvature_lines(&s2, true, 1.0, 1.0)),
+            lit(&curvature_lines(&s2, true, 4.0, 1.0)),
+        );
         assert!(thick > thin, "σ 4 lit {thick} columns, σ 1 lit {thin}");
     }
 
@@ -809,5 +835,15 @@ pub(super) mod tests {
             share(1.0),
             share(0.0)
         );
+    }
+
+    #[test]
+    fn small_width_relief_does_not_wrap_sin_past_nyquist() {
+        let w = 8;
+        let s = x_slopes(w, w, |x| (2.0 * PI * x / w as f64).sin());
+        let var = |h: &[f64]| h.iter().map(|v| v * v).sum::<f64>();
+        let v0 = var(&solve(&s, true, 0.0));
+        let v1 = var(&solve(&s, true, 1.0));
+        assert!(v1 < v0, "expected damping at w=8 relief=1.0: {v1} vs {v0}");
     }
 }

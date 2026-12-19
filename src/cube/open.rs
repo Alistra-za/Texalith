@@ -3,10 +3,10 @@ use super::import::{detect, face_tag, UNEQUAL};
 use super::SourceType;
 use crate::export::file_name;
 use crate::from_normal::files::{source, Source};
-use engine::image::Rgba32F;
-use engine::ops::game_gamma_to_linear;
 use std::path::Path;
 use std::sync::Arc;
+use texcore::image::Rgba32F;
+use texcore::transfer::game_gamma_to_linear;
 
 /// The largest side a source keeps; a larger one is halved until it fits.
 const MAX_SIDE: u32 = 8192;
@@ -47,7 +47,7 @@ fn finite(img: &mut Rgba32F) {
 fn load(path: &Path) -> Result<(Source, Arc<Rgba32F>), String> {
     let fail = |e: &dyn std::fmt::Display| format!("Could not read {}: {e}", file_name(path));
     let src = source(path).map_err(|e| fail(&e))?;
-    let (mut img, info) = engine::load::load_image(path).map_err(|e| fail(&e))?;
+    let (mut img, info) = texcore::load::load_image(path).map_err(|e| fail(&e))?;
     if !info.is_float {
         for p in &mut img.px {
             for v in &mut p[..3] {
@@ -67,34 +67,78 @@ pub fn open(path: &Path) -> Result<Opened, String> {
     let single = || {
         let (src, img) = load(path)?;
         let detected = detect(&img);
-        Ok(Opened { sources: vec![src], imgs: vec![img], detected })
+        Ok(Opened {
+            sources: vec![src],
+            imgs: vec![img],
+            detected,
+        })
     };
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let Some((base, _)) = face_tag(&stem) else { return single() };
-    let dir = path.parent().unwrap_or(Path::new("."));
-    let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let Some((base, _)) = face_tag(&stem) else {
+        return single();
+    };
+    if !path.exists() {
+        return single();
+    }
+    let bare = path.parent().is_none_or(|p| p.as_os_str().is_empty());
+    let dir = if bare {
+        Path::new(".")
+    } else {
+        path.parent().unwrap()
+    };
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let long = stem.len() - base.len() == 5;
     let siblings: Vec<_> = std::fs::read_dir(dir)
         .map_err(|e| format!("Could not read {}: {e}", dir.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(&ext)))
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(&ext))
+        })
+        .map(|p| {
+            if bare {
+                p.strip_prefix(".").unwrap_or(&p).to_path_buf()
+            } else {
+                p
+            }
+        })
         .collect();
     let found: Vec<_> = (0..6)
         .map(|k| {
             siblings.iter().find(|p| {
-                let s = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let s = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 face_tag(&s).is_some_and(|(b, i)| i == k && b.eq_ignore_ascii_case(base))
             })
         })
         .collect();
-    let tags = if long { ["posx", "negx", "posy", "negy", "posz", "negz"] } else { ["px", "nx", "py", "ny", "pz", "nz"] };
-    let missing: Vec<String> =
-        (0..6).filter(|&k| found[k].is_none()).map(|k| format!("{base}_{}.{ext}", tags[k])).collect();
+    let tags = if long {
+        ["posx", "negx", "posy", "negy", "posz", "negz"]
+    } else {
+        ["px", "nx", "py", "ny", "pz", "nz"]
+    };
+    let missing: Vec<String> = (0..6)
+        .filter(|&k| found[k].is_none())
+        .map(|k| format!("{base}_{}.{ext}", tags[k]))
+        .collect();
     if missing.len() == 5 {
         return single();
     }
     if !missing.is_empty() {
-        return Err(format!("{} is one of six face files, but {} is missing.", file_name(path), missing.join(", ")));
+        return Err(format!(
+            "{} is one of six face files, but {} is missing.",
+            file_name(path),
+            missing.join(", ")
+        ));
     }
     let mut sources = Vec::new();
     let mut imgs = Vec::new();
@@ -107,7 +151,11 @@ pub fn open(path: &Path) -> Result<Opened, String> {
     if imgs.iter().any(|i| i.width != e || i.height != e) {
         return Err(UNEQUAL.into());
     }
-    Ok(Opened { sources, imgs, detected: Some(SourceType::Faces) })
+    Ok(Opened {
+        sources,
+        imgs,
+        detected: Some(SourceType::Faces),
+    })
 }
 
 #[cfg(test)]
@@ -117,7 +165,8 @@ mod tests {
     use std::path::PathBuf;
 
     fn folder(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("texalith-cube-open-{}-{name}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("texalith-cube-open-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -129,7 +178,10 @@ mod tests {
         let mut e = png::Encoder::new(file, w, h);
         e.set_color(png::ColorType::Rgb);
         e.set_depth(png::BitDepth::Eight);
-        e.write_header().unwrap().write_image_data(&vec![code; (w * h * 3) as usize]).unwrap();
+        e.write_header()
+            .unwrap()
+            .write_image_data(&vec![code; (w * h * 3) as usize])
+            .unwrap();
     }
 
     const TAGS: [&str; 6] = ["posx", "negx", "posy", "negy", "posz", "negz"];
@@ -152,7 +204,12 @@ mod tests {
         img.save(&p).unwrap();
         let o = open(&p).unwrap();
         let px = &o.imgs[0].px;
-        assert!(px.iter().all(|t| t[..3].iter().all(|v| v.is_finite() && *v >= 0.0)), "{:?}", px[8 + 3]);
+        assert!(
+            px.iter()
+                .all(|t| t[..3].iter().all(|v| v.is_finite() && *v >= 0.0)),
+            "{:?}",
+            px[8 + 3]
+        );
         assert_eq!(px[8 + 3][..3], [SUN, 0.0, 0.0]);
         assert_eq!(px[0][..3], [0.25, 0.5, 2.0]);
     }
@@ -190,10 +247,17 @@ mod tests {
         }
         let o = open(&d.join("room_negy.png")).unwrap();
         assert_eq!(o.detected, Some(SourceType::Faces));
-        let names: Vec<String> = o.sources.iter().map(|s| s.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        let names: Vec<String> = o
+            .sources
+            .iter()
+            .map(|s| s.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
         assert_eq!(names, TAGS.map(|t| format!("room_{t}.png")));
         assert_eq!(o.imgs.len(), 6);
-        assert!(o.imgs[5].at(0, 0)[0] > o.imgs[4].at(0, 0)[0], "the images follow the sources' order");
+        assert!(
+            o.imgs[5].at(0, 0)[0] > o.imgs[4].at(0, 0)[0],
+            "the images follow the sources' order"
+        );
     }
 
     #[test]
@@ -203,7 +267,10 @@ mod tests {
             png8(&d.join(format!("room_{t}.png")), 4, 4, 100);
         }
         let e = open(&d.join("room_negy.png")).err().unwrap();
-        assert_eq!(e, "room_negy.png is one of six face files, but room_posz.png is missing.");
+        assert_eq!(
+            e,
+            "room_negy.png is one of six face files, but room_posz.png is missing."
+        );
     }
 
     #[test]

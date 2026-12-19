@@ -1,8 +1,8 @@
 //! The RNM tab: blend bent, bump and detail layers into a base tangent normal.
 use crate::from_normal::maps::Gray;
-use engine::image::Rgba32F;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use texcore::image::Rgba32F;
 
 pub mod blend;
 pub mod files;
@@ -54,7 +54,13 @@ pub struct Layer {
 
 impl Layer {
     pub fn new(kind: Kind) -> Layer {
-        Layer { kind, strength: kind.default_strength(), flip: false, use_ao: true, ao_power: 1.5 }
+        Layer {
+            kind,
+            strength: kind.default_strength(),
+            flip: false,
+            use_ao: true,
+            ao_power: 1.5,
+        }
     }
 }
 

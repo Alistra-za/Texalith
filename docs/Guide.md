@@ -35,7 +35,7 @@ The AO is estimated from the normal, not baked from a mesh. If you have a real h
 
 ## Blend normal layers (RNM tab)
 
-1. Click **Open base…** and pick the base normal (`_n` or `_cnr`). Model-space normals (`_msn`) are refused. The base can be up to 8192 on a side: the blend is saved at the base's size, the 3D preview and the 2D view show an 8192 blend at 4096, and an open 8192 base or layer takes about 1 GB of memory (a mask or AO map about 270 MB). A layer, mask or AO map over 8192 on a side is refused: resize it first. Layer files beside the base whose names end in `_bump`, `_detail`, `_detailnorm` or `_bent` (also with `2`, and with `mask` for masks) are added as layers.
+1. Click **Open base…** or drop the file on the window, and pick the base normal (`_n` or `_cnr`). Model-space normals (`_msn`) are refused. The base can be up to 8192 on a side: the blend is saved at the base's size, the 3D preview and the 2D view show an 8192 blend at 4096, and an open 8192 base or layer takes about 1 GB of memory (a mask or AO map about 270 MB). A layer, mask or AO map over 8192 on a side is refused: resize it first. Layer files beside the base whose names end in `_bump`, `_detail`, `_detailnorm` or `_bent` (also with `2`, and with `mask` for masks) are added as layers.
 2. Click **Add layer** for each further layer, and choose its file.
 3. Set each layer's strength. Reorder with the drag handle or the arrows: layers blend from the top down, so each layer sits over the ones above it.
 4. Pick a folder under **Save to** and click **Save**. The button's hover text shows the file name.
@@ -57,7 +57,7 @@ The base's alpha is kept as it is. The output takes the base's name; saved into 
 
 ## Make a cubemap (Cubemap tab)
 
-1. Click **Open source…** and pick a panorama, cross, strip, mirror ball, angular map, photo, or one of six face files.
+1. Click **Open source…** or drop the file on the window, and pick a panorama, cross, strip, mirror ball, angular map, photo, or one of six face files.
 2. Check **Source type**. A wrong type scrambles the reflection; change it if the labelled faces in the 2D view look wrong or the image is square.
 3. Set **Reflection softness** and **Brightness**. +1 stop of **Brightness** doubles the light.
 4. Switch to **3D** to see the cube reflected on a ball. That ball is a vanilla environment-map material, not True PBR.
@@ -78,11 +78,13 @@ A source larger than 8192 px on a side is halved until it fits. A panorama, angu
 
 ## Make a roughness map (Roughness tab)
 
-1. Click **Open albedo…**, or drop the colour map on the window. A `<base>_n` file beside it is opened as the normal; **Choose…** under **Normal** picks another.
-2. Switch the centre view to **3D** and set **Base**. This is the step that matters: a map at the wrong level looks wrong whatever its detail, and no setting can guess the level for you. The light does not move, so orbit the form to slide the highlight over the surface.
-3. Add detail with the five amounts. Each one runs from -1 to 1 and starts at 0. Right makes that feature rougher, left makes it smoother.
-4. For a texture with more than one material, click **Add layer** and give each material its own **Base**.
-5. Pick a folder under **Save to** and click **Save**. The file is `<base>_roughness.png`.
+1. Click **Open albedo…**, or drop the colour map on the window. A `<base>_n` file beside it is opened as the normal; **Choose…** under **Normal** picks another. Opening a new albedo resets the layers and settings to their defaults.
+2. Under **Normal**, set **Tiling** (**Repeats** for tiling textures, **Does not repeat** for a crop or photo) and **Normal's green** (leave it on **Guess** unless bumps look like dents).
+3. Switch the centre view to **3D** and set **Base**. This is the step that matters: a map at the wrong level looks wrong whatever its detail, and no setting can guess the level for you. The light does not move, so orbit the form to slide the highlight over the surface.
+4. Add detail with the five amounts. Each one runs from -1 to 1 and starts at 0. Right makes that feature rougher, left makes it smoother.
+5. For a texture with more than one material, click **Add layer** and give each material its own **Base**.
+6. In the **2D** view, **Map** switches between **Roughness**, **Albedo** and any layer's mask; **Repeat 2x2** tiles it.
+7. Pick a folder under **Save to** and click **Save**. The file is `<base>_roughness.png`.
 
 `<base>` is the albedo's name without its `_d`, `_diffuse`, `_albedo`, `_basecolor` or `_color` suffix. The map is the albedo's size, halved until its longest side is 4096 or less. A file larger than 8192 px on a side is not opened; resize it first.
 
@@ -115,7 +117,7 @@ While you hold a slider on a map larger than 1024, a smaller draft is shown and 
 - **Parallax scale** changes how deep the parallax map looks in the preview only. It is not saved.
 - The **Roughness** tab binds the albedo, the normal and the roughness; **Parallax scale** is not shown there.
 - **Update delay** is how long a slider in the left column must rest, while you hold it, before the maps are made again. It starts at 0.2 s and goes up to 1 s. Letting go of the slider makes the maps at once. Raise it if sliders stick on large maps; at 0 the maps are made on every move.
-- **Community Shaders** names the shader build the preview draws with. Texalith ships that build and its settings, and never reads your own Community Shaders install: I want a map to look the same on every machine.
+- **Community Shaders** names the shader build the preview draws with. That build and its default settings are part of `texalith.exe`, and Texalith never reads your own Community Shaders install: I want a map to look the same on every machine.
 - **GPU** names the graphics adapter. If the graphics device is lost, Texalith restarts itself; maps that were not saved are gone.
 
 ## Saving
@@ -126,5 +128,26 @@ While you hold a slider on a map larger than 1024, a smaller draft is shown and 
 - A file Texalith made and nobody changed is replaced without asking.
 - Any other file with the same name opens **Some files will be kept**. Choose **Keep** or **Overwrite** per file; **Keep a backup in _sdc\texalith-backup** copies an overwritten file into that folder, beside the output, first.
 - A file open in any tab is always kept, also when you save from another tab.
+
+## Command line
+
+Use `texalith-cli.exe` for PowerShell, `cmd.exe`, scripts, and agents (it is a console executable that waits synchronously and sets the exit code reliably; `texalith.exe` is the desktop GUI app):
+
+| Subcommand | What it does |
+|---|---|
+| `texalith-cli material <INPUT>` | Writes Parallax, AO, Curvature, Cavity, Height data (and Normal from height). Use `--maps parallax,ao,...`, `--size`, `--edges`, `--flatten`, `--depth`, `--match-normal`, `--flat`, `--ao-reach`, `--ao-strength`, `--surface-depth`, `--line-thickness`, `--contrast`, `--crevice-width`. |
+| `texalith-cli rnm <BASE>` | Auto-discovers sibling layers when neither `--layer` nor `--layers-json` is passed (and `--no-siblings` disables it). Explicit layers use `--layer kind:path[:strength=F][:flip][:mask=PATH][:ao=PATH][:use-ao\|:no-ao][:ao-power=F]` (for `bump`, `strength` is raw `k`, shown as `2k` texels in the desktop app) or `--layers-json <file-or-json>`. Always picks the first free numbered name beside the base. |
+| `texalith-cli cubemap <INPUT>` | Writes `<name>_e.png` with `--source-type` (`panorama`, `v-cross`, `h-cross`, `h-strip`, `v-strip`, `mirror-ball`, `angular`, `photo`, `faces`), `--softness`, `--brightness`, `--side`, `--yaw`, `--mirror`, `--rolloff` (default `--white-point` `4.0`, valid `1.0..=64.0`; requires `--rolloff`), `--saturation`, `--tint`, `--ground-fill`, `--ground-colour`, `--horizon`, `--no-turn-bottom`, `--fix-face`. |
+| `texalith-cli roughness <ALBEDO>` | Writes `<base>_roughness.png` using sibling `<base>_n` (or `--normal` / `--no-normal`), flat flags (`--base`, `--brightness`, `--fine-detail`, `--height`, `--edges-amount`, `--crevices`, `--preset dark-recessed`) or full `--layers-json <file-or-json>` (last layer must be `whole`), plus `--soften` (`0..=8`), `--lowest`, `--highest`. |
+| `texalith-cli inspect <FILE>...` | Reports image dimensions, whether the file is an unmodified Texalith output (`is_ours`), and its parsed provenance marker. Non-PNG files report no marker without loading full pixels. |
+
+Shared write options on the four generation commands: `-o/--out <DIR>`, `--overwrite` (allows replacing foreign files; open inputs are still never overwritten), `--no-backup` (skips `_sdc\texalith-backup`), `--dry-run`, and `--json`.
+
+With `--json`, stdout carries only JSON and human messages go to stderr. Exit codes match Tessalith's `sdc`:
+
+- `0` — success (including unchanged outputs and clean `--dry-run`)
+- `2` — usage error, unreadable input, or refused file (`_msn`, oversize)
+- `3` — internal error
+- `4` — overwrite refused (a target file is foreign or an open input and `--overwrite` was not passed; nothing written)
 
 Next: encode the saved PNGs to DDS with [Tessalith](https://github.com/Alistra-za/Tessalith).

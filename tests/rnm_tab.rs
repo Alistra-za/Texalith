@@ -20,13 +20,19 @@ fn rig<'a>() -> Harness<'a, RnmTab> {
 /// `rig` with `dt` seconds between frames; kittest's own step is a quarter second, longer than a slider's rest.
 fn rig_dt<'a>(dt: f32) -> Harness<'a, RnmTab> {
     let (jobs, outputs) = worker::spawn(|| {});
-    Harness::builder().with_size(egui::vec2(1280.0, 900.0)).with_step_dt(dt).build_ui_state(
-        |ui, tab: &mut RnmTab| {
-            tab.drain();
-            egui::Panel::left("column").resizable(false).exact_size(COLUMN_WIDTH).show(ui, |ui| tab.draw_column(ui));
-        },
-        RnmTab::new(jobs, outputs),
-    )
+    Harness::builder()
+        .with_size(egui::vec2(1280.0, 900.0))
+        .with_step_dt(dt)
+        .build_ui_state(
+            |ui, tab: &mut RnmTab| {
+                tab.drain();
+                egui::Panel::left("column")
+                    .resizable(false)
+                    .exact_size(COLUMN_WIDTH)
+                    .show(ui, |ui| tab.draw_column(ui));
+            },
+            RnmTab::new(jobs, outputs),
+        )
 }
 
 fn temp(name: &str) -> PathBuf {
@@ -48,11 +54,15 @@ fn png(dir: &Path, name: &str, f: impl Fn(u32, u32) -> [f32; 4]) -> PathBuf {
 }
 
 fn base(dir: &Path, name: &str) -> PathBuf {
-    png(dir, name, |x, y| [0.5 + 0.01 * x as f32, 0.5 - 0.01 * y as f32, 1.0, 0.3])
+    png(dir, name, |x, y| {
+        [0.5 + 0.01 * x as f32, 0.5 - 0.01 * y as f32, 1.0, 0.3]
+    })
 }
 
 fn layer(dir: &Path, name: &str) -> PathBuf {
-    png(dir, name, |x, y| [0.3 + 0.03 * x as f32, 0.7 - 0.02 * y as f32, 0.9, 1.0])
+    png(dir, name, |x, y| {
+        [0.3 + 0.03 * x as f32, 0.7 - 0.02 * y as f32, 0.9, 1.0]
+    })
 }
 
 /// Runs frames until no file is loading and the newest job's output has arrived.
@@ -77,7 +87,8 @@ fn open(h: &mut Harness<'_, RnmTab>, p: &Path) {
 }
 
 fn press(h: &mut Harness<'_, RnmTab>, label: &str) {
-    h.get_by_role_and_label(Role::Button, label).click_accesskit();
+    h.get_by_role_and_label(Role::Button, label)
+        .click_accesskit();
     h.run_steps(2);
     saved(h);
 }
@@ -116,7 +127,14 @@ fn kinds(h: &Harness<'_, RnmTab>) -> Vec<Kind> {
 fn add(h: &mut Harness<'_, RnmTab>, kind: Kind, file: &Path) -> u64 {
     let ctx = h.ctx.clone();
     let uid = h.state_mut().add_layer(kind, &ctx);
-    h.state_mut().fill(Slot { layer: uid, part: Part::File }, file.to_path_buf(), &ctx);
+    h.state_mut().fill(
+        Slot {
+            layer: uid,
+            part: Part::File,
+        },
+        file.to_path_buf(),
+        &ctx,
+    );
     settle(h);
     uid
 }
@@ -126,7 +144,10 @@ fn recorded(h: &mut Harness<'_, RnmTab>, out: &Path) -> serde_json::Value {
     h.state_mut().folder = Some(out.to_path_buf());
     settle(h);
     press(h, "Save");
-    marker::read(&std::fs::read(out.join("rock_n.png")).unwrap()).unwrap().settings["layers"].clone()
+    marker::read(&std::fs::read(out.join("rock_n.png")).unwrap())
+        .unwrap()
+        .settings["layers"]
+        .clone()
 }
 
 #[test]
@@ -136,7 +157,9 @@ fn an_empty_tab_shows_only_the_open_row() {
     assert!(shown(&h, EMPTY));
     h.get_by_role_and_label(Role::Button, "Open base…");
     assert!(h.query_by_role_and_label(Role::Button, "Save").is_none());
-    assert!(h.query_by_role_and_label(Role::Button, "Add layer").is_none());
+    assert!(h
+        .query_by_role_and_label(Role::Button, "Add layer")
+        .is_none());
     assert_eq!(h.query_all_by_role(Role::Slider).count(), 0);
 }
 
@@ -150,7 +173,14 @@ fn opening_a_base_adds_a_layer_per_sibling() {
     let mut h = rig();
     open(&mut h, &b);
     assert_eq!(kinds(&h), [Kind::Bump, Kind::Detail]);
-    for f in ["rock_n.png", "rock_bump.png", "rock_detail.png", "rock_detail_mask.png", "Layer 1: Bump", "Layer 2: Detail"] {
+    for f in [
+        "rock_n.png",
+        "rock_bump.png",
+        "rock_detail.png",
+        "rock_detail_mask.png",
+        "Layer 1: Bump",
+        "Layer 2: Detail",
+    ] {
         assert!(shown(&h, f), "{f}");
     }
     // A Bump layer's slider is a Strength too; its number is a height in texels, said once in the label.
@@ -165,16 +195,38 @@ fn opening_a_base_adds_a_layer_per_sibling() {
 fn all_five_siblings_open_as_five_layers() {
     let d = temp("five");
     let b = base(&d, "rock_n.png");
-    for f in ["rock_bent.png", "rock_bent_mask.png", "rock_bump.png", "rock_bump2.png", "rock_detail.png", "rock_detail2.png", "rock_ao.png"] {
+    for f in [
+        "rock_bent.png",
+        "rock_bent_mask.png",
+        "rock_bump.png",
+        "rock_bump2.png",
+        "rock_detail.png",
+        "rock_detail2.png",
+        "rock_ao.png",
+    ] {
         layer(&d, f);
     }
     let mut h = rig();
     open(&mut h, &b);
-    assert_eq!(kinds(&h), [Kind::Bent, Kind::Bump, Kind::Bump, Kind::Detail, Kind::Detail]);
+    assert_eq!(
+        kinds(&h),
+        [
+            Kind::Bent,
+            Kind::Bump,
+            Kind::Bump,
+            Kind::Detail,
+            Kind::Detail
+        ]
+    );
     let t = h.state();
-    assert_eq!(t.layers.iter().map(|l| l.set.strength).collect::<Vec<_>>(), [0.35, 0.4, 0.4, 0.6, 0.3]);
+    assert_eq!(
+        t.layers.iter().map(|l| l.set.strength).collect::<Vec<_>>(),
+        [0.35, 0.4, 0.4, 0.6, 0.3]
+    );
     assert!(t.layers[0].mask.is_some() && t.layers[0].ao.is_some());
-    assert!(t.layers[1..].iter().all(|l| l.mask.is_none() && l.ao.is_none()));
+    assert!(t.layers[1..]
+        .iter()
+        .all(|l| l.mask.is_none() && l.ao.is_none()));
     h.get_by_role_and_label(Role::Button, "Reset Layer 5 strength to 0.3");
 }
 
@@ -191,12 +243,19 @@ fn every_setting_sits_in_its_layer() {
     h.get_by_role_and_label(Role::Slider, "Layer 1 focus on crevices");
     h.get_by_role_and_label(Role::CheckBox, "Flip layer 1");
     h.get_by_role_and_label(Role::Button, "Choose AO map for layer 1");
-    assert!(h.query_by_role_and_label(Role::Button, "Clear file for layer 1").is_none());
-    h.get_by_role_and_label(Role::CheckBox, "Bend layer 1 mostly in shadows").click_accesskit();
+    assert!(h
+        .query_by_role_and_label(Role::Button, "Clear file for layer 1")
+        .is_none());
+    h.get_by_role_and_label(Role::CheckBox, "Bend layer 1 mostly in shadows")
+        .click_accesskit();
     h.run_steps(2);
     assert!(!h.state().layers[0].set.use_ao);
-    assert!(h.query_by_role_and_label(Role::Slider, "Layer 1 focus on crevices").is_none());
-    assert!(h.query_by_role_and_label(Role::Button, "Choose AO map for layer 1").is_none());
+    assert!(h
+        .query_by_role_and_label(Role::Slider, "Layer 1 focus on crevices")
+        .is_none());
+    assert!(h
+        .query_by_role_and_label(Role::Button, "Choose AO map for layer 1")
+        .is_none());
 }
 
 #[test]
@@ -207,12 +266,24 @@ fn no_layers_shows_the_empty_line_and_a_bent_layer_takes_the_sibling_ao() {
     let mut h = rig();
     open(&mut h, &b);
     assert!(h.state().layers.is_empty());
-    assert!(shown(&h, "No layers yet. Add one to blend it into the base."));
+    assert!(shown(
+        &h,
+        "No layers yet. Add one to blend it into the base."
+    ));
     let ctx = h.ctx.clone();
     h.state_mut().add_layer(Kind::Bent, &ctx);
     settle(&mut h);
-    assert_eq!(h.state().layers[0].ao.as_ref().map(|l| l.source.path.clone()), Some(d.join("rock_ao.png")));
-    assert!(!shown(&h, "No layers yet. Add one to blend it into the base."));
+    assert_eq!(
+        h.state().layers[0]
+            .ao
+            .as_ref()
+            .map(|l| l.source.path.clone()),
+        Some(d.join("rock_ao.png"))
+    );
+    assert!(!shown(
+        &h,
+        "No layers yet. Add one to blend it into the base."
+    ));
 }
 
 #[test]
@@ -236,7 +307,10 @@ fn the_mask_help_is_a_button() {
     let mut h = rig();
     open(&mut h, &b);
     let mask = "Limits the layer to the white parts of a mask image; add one when this detail should stay off some areas.";
-    h.get_by_role_and_label(Role::Button, &texalith::tab::hint_name("Layer 1 mask", mask));
+    h.get_by_role_and_label(
+        Role::Button,
+        &texalith::tab::hint_name("Layer 1 mask", mask),
+    );
     assert!(!shown(&h, mask));
 }
 
@@ -249,8 +323,14 @@ fn a_refused_base_opens_nothing() {
     let mut h = rig();
     open(&mut h, &b);
     open(&mut h, &msn);
-    assert!(shown(&h, "rock_msn.png is a model-space normal (_msn); RNM blends tangent-space normals only."));
-    assert_eq!(h.state().base.as_ref().map(|(s, _)| s.path.clone()), Some(b));
+    assert!(shown(
+        &h,
+        "rock_msn.png is a model-space normal (_msn); RNM blends tangent-space normals only."
+    ));
+    assert_eq!(
+        h.state().base.as_ref().map(|(s, _)| s.path.clone()),
+        Some(b)
+    );
     assert_eq!(kinds(&h), [Kind::Bump]);
 }
 
@@ -259,16 +339,23 @@ fn the_last_opened_base_wins() {
     let d = temp("last-wins");
     // Big enough that it finishes loading well after the small one.
     let slow = d.join("slow_n.png");
-    image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_pixel(1024, 1024, image::Rgba([32768, 32768, 65535, 65535]))
-        .save(&slow)
-        .unwrap();
+    image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_pixel(
+        1024,
+        1024,
+        image::Rgba([32768, 32768, 65535, 65535]),
+    )
+    .save(&slow)
+    .unwrap();
     let fast = base(&d, "fast_n.png");
     let mut h = rig();
     let ctx = h.ctx.clone();
     h.state_mut().open_base(slow, &ctx);
     h.state_mut().open_base(fast.clone(), &ctx);
     settle(&mut h);
-    assert_eq!(h.state().base.as_ref().map(|(s, _)| s.path.clone()), Some(fast));
+    assert_eq!(
+        h.state().base.as_ref().map(|(s, _)| s.path.clone()),
+        Some(fast)
+    );
 }
 
 #[test]
@@ -281,7 +368,10 @@ fn an_msn_base_is_refused_before_it_is_read() {
     h.state_mut().open_base(msn, &ctx);
     assert!(!h.state().busy(), "nothing is read");
     match &h.state().status {
-        Some(Err(e)) => assert_eq!(e, "rock_msn.png is a model-space normal (_msn); RNM blends tangent-space normals only."),
+        Some(Err(e)) => assert_eq!(
+            e,
+            "rock_msn.png is a model-space normal (_msn); RNM blends tangent-space normals only."
+        ),
         other => panic!("{other:?}"),
     }
 }
@@ -299,7 +389,14 @@ fn a_layer_that_fails_to_load_is_reported_and_left_empty() {
     let uid = h.state_mut().add_layer(Kind::Detail, &ctx);
     settle(&mut h);
     let sent = h.state().jobs_sent;
-    h.state_mut().fill(Slot { layer: uid, part: Part::File }, bad, &ctx);
+    h.state_mut().fill(
+        Slot {
+            layer: uid,
+            part: Part::File,
+        },
+        bad,
+        &ctx,
+    );
     settle(&mut h);
     match &h.state().status {
         Some(Err(e)) => assert!(e.starts_with("Could not read broken.png"), "{e}"),
@@ -319,7 +416,10 @@ fn a_moving_strength_slider_sends_no_job_until_it_rests() {
     let mut h = rig_dt(1.0 / 60.0);
     open(&mut h, &b);
     let sent = h.state().jobs_sent;
-    let c = h.get_by_role_and_label(Role::Slider, "Layer 1 strength").rect().center();
+    let c = h
+        .get_by_role_and_label(Role::Slider, "Layer 1 strength")
+        .rect()
+        .center();
     h.hover_at(c);
     h.step();
     h.drag_at(c);
@@ -330,7 +430,11 @@ fn a_moving_strength_slider_sends_no_job_until_it_rests() {
     }
     assert_eq!(h.state().jobs_sent, sent, "no job while the slider moves");
     h.run_steps(20); // a third of a second at rest, the button still down
-    assert_eq!(h.state().jobs_sent, sent + 1, "one job once the slider rests");
+    assert_eq!(
+        h.state().jobs_sent,
+        sent + 1,
+        "one job once the slider rests"
+    );
     h.drop_at(c + egui::vec2(30.0, 0.0));
     h.run_steps(2);
     assert_eq!(h.state().jobs_sent, sent + 1);
@@ -344,13 +448,19 @@ fn a_result_for_older_settings_does_not_land_while_a_slider_is_held() {
     // A stand-in for the blend thread, so a job can still be running when the slider moves.
     let (job_tx, job_rx) = std::sync::mpsc::channel::<worker::Job>();
     let (out_tx, out_rx) = std::sync::mpsc::channel();
-    let mut h = Harness::builder().with_size(egui::vec2(1280.0, 900.0)).with_step_dt(1.0 / 60.0).build_ui_state(
-        |ui, tab: &mut RnmTab| {
-            tab.drain();
-            egui::Panel::left("column").resizable(false).exact_size(COLUMN_WIDTH).show(ui, |ui| tab.draw_column(ui));
-        },
-        RnmTab::new(job_tx, out_rx),
-    );
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 900.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, tab: &mut RnmTab| {
+                tab.drain();
+                egui::Panel::left("column")
+                    .resizable(false)
+                    .exact_size(COLUMN_WIDTH)
+                    .show(ui, |ui| tab.draw_column(ui));
+            },
+            RnmTab::new(job_tx, out_rx),
+        );
     let ctx = h.ctx.clone();
     h.state_mut().open_base(b, &ctx);
     for _ in 0..500 {
@@ -362,9 +472,22 @@ fn a_result_for_older_settings_does_not_land_while_a_slider_is_held() {
     }
     h.run_steps(2);
     let running = h.state().jobs_sent;
-    assert!(running > 0 && job_rx.try_iter().count() > 0, "a job is out and has no result yet");
-    let out = |id| std::sync::Arc::new(worker::Output { id, size: (16, 16), px: vec![[0.5; 4]; 256], preview: None });
-    let c = h.get_by_role_and_label(Role::Slider, "Layer 1 strength").rect().center();
+    assert!(
+        running > 0 && job_rx.try_iter().count() > 0,
+        "a job is out and has no result yet"
+    );
+    let out = |id| {
+        std::sync::Arc::new(worker::Output {
+            id,
+            size: (16, 16),
+            px: vec![[0.5; 4]; 256],
+            preview: None,
+        })
+    };
+    let c = h
+        .get_by_role_and_label(Role::Slider, "Layer 1 strength")
+        .rect()
+        .center();
     h.hover_at(c);
     h.step();
     h.drag_at(c);
@@ -373,7 +496,10 @@ fn a_result_for_older_settings_does_not_land_while_a_slider_is_held() {
     h.step();
     out_tx.send(out(running)).unwrap();
     h.run_steps(2);
-    assert!(h.state().outputs.is_none(), "showing it would stall the drag for settings already replaced");
+    assert!(
+        h.state().outputs.is_none(),
+        "showing it would stall the drag for settings already replaced"
+    );
     h.drop_at(c + egui::vec2(20.0, 0.0));
     h.run_steps(2);
     let next = h.state().jobs_sent;
@@ -389,7 +515,12 @@ fn an_8192_base_blends_and_saves() {
     let d = temp("8192");
     let p = d.join("big_n.png");
     image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_fn(8192, 8192, |x, y| {
-        image::Rgba([32768 + (x % 64) as u16 * 100, 32768 - (y % 64) as u16 * 100, 65535, 65535])
+        image::Rgba([
+            32768 + (x % 64) as u16 * 100,
+            32768 - (y % 64) as u16 * 100,
+            65535,
+            65535,
+        ])
     })
     .save(&p)
     .unwrap();
@@ -408,15 +539,26 @@ fn an_8192_base_blends_and_saves() {
         if !t.busy() && t.jobs_sent > 0 && t.outputs.as_ref().map(|o| o.id) == Some(t.jobs_sent) {
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(900), "no blend after 15 minutes");
+        assert!(
+            start.elapsed() < Duration::from_secs(900),
+            "no blend after 15 minutes"
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     let blended = start.elapsed();
     let o = h.state().outputs.clone().unwrap();
     assert_eq!(o.size, (8192, 8192));
-    assert_eq!(h.state().layers.len(), 1, "the detail layer beside the base");
+    assert_eq!(
+        h.state().layers.len(),
+        1,
+        "the detail layer beside the base"
+    );
     let n = &o.preview.as_ref().expect("packed maps")["n"];
-    assert_eq!(u32::from_le_bytes(n[16..20].try_into().unwrap()), 4096, "the preview's map is halved");
+    assert_eq!(
+        u32::from_le_bytes(n[16..20].try_into().unwrap()),
+        4096,
+        "the preview's map is halved"
+    );
     let out = temp("8192-out");
     h.state_mut().folder = Some(out.clone());
     h.run_steps(2);
@@ -441,8 +583,14 @@ fn the_arrows_move_a_layer_and_send_a_job() {
     let mut h = rig();
     open(&mut h, &b);
     let sent = h.state().jobs_sent;
-    assert!(h.get_by_role_and_label(Role::Button, "Move layer 1 up").accesskit_node().is_disabled());
-    assert!(h.get_by_role_and_label(Role::Button, "Move layer 2 down").accesskit_node().is_disabled());
+    assert!(h
+        .get_by_role_and_label(Role::Button, "Move layer 1 up")
+        .accesskit_node()
+        .is_disabled());
+    assert!(h
+        .get_by_role_and_label(Role::Button, "Move layer 2 down")
+        .accesskit_node()
+        .is_disabled());
     press(&mut h, "Move layer 2 up");
     assert_eq!(kinds(&h), [Kind::Detail, Kind::Bump]);
     assert_eq!(h.state().jobs_sent, sent + 1);
@@ -454,7 +602,9 @@ fn swapping_two_equal_layers_sends_a_job() {
     let d = temp("swap-equal");
     let b = base(&d, "rock_n.png");
     let one = layer(&d, "one.png");
-    let two = png(&d, "two.png", |x, y| [0.7 - 0.02 * y as f32, 0.3 + 0.03 * x as f32, 0.9, 1.0]);
+    let two = png(&d, "two.png", |x, y| {
+        [0.7 - 0.02 * y as f32, 0.3 + 0.03 * x as f32, 0.9, 1.0]
+    });
     let mut h = rig();
     open(&mut h, &b);
     add(&mut h, Kind::Detail, &one);
@@ -491,7 +641,14 @@ fn a_file_for_a_removed_layer_is_dropped() {
     open(&mut h, &b);
     let ctx = h.ctx.clone();
     let uid = h.state_mut().add_layer(Kind::Detail, &ctx);
-    h.state_mut().fill(Slot { layer: uid, part: Part::File }, f, &ctx);
+    h.state_mut().fill(
+        Slot {
+            layer: uid,
+            part: Part::File,
+        },
+        f,
+        &ctx,
+    );
     h.state_mut().remove_layer(uid);
     settle(&mut h);
     assert!(h.state().layers.is_empty());
@@ -542,7 +699,10 @@ fn a_foreign_n1_file_opens_the_dialog() {
     assert!(shown(&h, "Some files will be kept"));
     // The row is the numbered file, on Keep; a plan that aimed at the base would have no such choice.
     let keep = h.get_by_role_and_label(Role::Button, "Keep rock_n1.png");
-    assert_eq!(keep.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    assert_eq!(
+        keep.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
     press(&mut h, "Cancel");
     assert_eq!(std::fs::read(&foreign).unwrap(), before);
     assert_eq!(std::fs::read(&b).unwrap(), base_before);
@@ -649,7 +809,10 @@ fn a_dead_blend_thread_is_reported() {
     t.jobs_sent = 1;
     drop(out_tx);
     assert!(!t.drain());
-    assert_eq!(t.status, Some(Err("Blending stopped. Restart Texalith.".into())));
+    assert_eq!(
+        t.status,
+        Some(Err("Blending stopped. Restart Texalith.".into()))
+    );
 }
 
 #[test]
@@ -679,8 +842,14 @@ fn the_marker_lists_the_filled_layers_in_blend_order() {
     press(&mut h, "Move layer 2 up");
     let l = recorded(&mut h, &temp("marker-out"));
     assert_eq!(l.as_array().unwrap().len(), 2);
-    assert_eq!((&l[0]["kind"], &l[1]["kind"]), (&serde_json::json!("detail"), &serde_json::json!("bump")));
-    assert!(l[0]["mask"]["path"].as_str().unwrap().ends_with("rock_detail_mask.png"));
+    assert_eq!(
+        (&l[0]["kind"], &l[1]["kind"]),
+        (&serde_json::json!("detail"), &serde_json::json!("bump"))
+    );
+    assert!(l[0]["mask"]["path"]
+        .as_str()
+        .unwrap()
+        .ends_with("rock_detail_mask.png"));
 }
 
 #[test]
@@ -692,7 +861,10 @@ fn ao_is_recorded_only_while_bend_in_shadows_is_on() {
     let mut h = rig();
     open(&mut h, &b);
     let with = recorded(&mut h, &temp("ao-marker-1"));
-    assert!(with[0]["ao"]["path"].as_str().unwrap().ends_with("rock_ao.png"));
+    assert!(with[0]["ao"]["path"]
+        .as_str()
+        .unwrap()
+        .ends_with("rock_ao.png"));
     h.state_mut().layers[0].set.use_ao = false;
     let without = recorded(&mut h, &temp("ao-marker-2"));
     assert!(without[0].get("ao").is_none());
@@ -707,14 +879,31 @@ fn twelve_layers_keep_save_in_view() {
     open(&mut h, &b);
     h.state_mut().folder = Some(temp("twelve-out"));
     for i in 0..12 {
-        add(&mut h, if i % 2 == 0 { Kind::Detail } else { Kind::Bump }, &f);
+        add(
+            &mut h,
+            if i % 2 == 0 { Kind::Detail } else { Kind::Bump },
+            &f,
+        );
     }
     assert_eq!(h.state().layers.len(), 12);
-    assert_eq!(h.state().outputs.as_ref().map(|o| o.id), Some(h.state().jobs_sent));
+    assert_eq!(
+        h.state().outputs.as_ref().map(|o| o.id),
+        Some(h.state().jobs_sent)
+    );
     let save = h.get_by_role_and_label(Role::Button, "Save");
     assert!(!save.accesskit_node().is_disabled());
-    assert!(save.rect().max.y <= 900.0 && save.rect().min.y >= 0.0, "{:?}", save.rect());
-    assert!(h.get_by_role_and_label(Role::Button, "Remove layer 12").rect().max.x <= COLUMN_WIDTH + 1.0);
+    assert!(
+        save.rect().max.y <= 900.0 && save.rect().min.y >= 0.0,
+        "{:?}",
+        save.rect()
+    );
+    assert!(
+        h.get_by_role_and_label(Role::Button, "Remove layer 12")
+            .rect()
+            .max
+            .x
+            <= COLUMN_WIDTH + 1.0
+    );
 }
 
 #[test]
@@ -725,13 +914,23 @@ fn an_older_output_of_the_same_base_is_shown_while_newer_jobs_run() {
     let mut t = RnmTab::new(jobs, out_rx);
     let d = temp("older");
     let b = base(&d, "rock_n.png");
-    let img = Arc::new(engine::load::load_image(&b).unwrap().0);
+    let img = Arc::new(texcore::load::load_image(&b).unwrap().0);
     let src = texalith::from_normal::files::source(&b).unwrap();
     t.base = Some((src, img));
     t.jobs_sent = 3;
-    let out = |id| Arc::new(worker::Output { id, size: (16, 16), px: vec![[0.5; 4]; 256], preview: None });
+    let out = |id| {
+        Arc::new(worker::Output {
+            id,
+            size: (16, 16),
+            px: vec![[0.5; 4]; 256],
+            preview: None,
+        })
+    };
     out_tx.send(out(2)).unwrap();
-    assert!(t.drain(), "a newer output than the one shown is shown, even while job 3 runs");
+    assert!(
+        t.drain(),
+        "a newer output than the one shown is shown, even while job 3 runs"
+    );
     assert_eq!(t.outputs.as_ref().map(|o| o.id), Some(2));
     out_tx.send(out(1)).unwrap();
     assert!(!t.drain(), "an older output than the one shown is dropped");
@@ -753,7 +952,16 @@ const GOLDEN: [(usize, [f32; 3]); 6] = [
 fn all_five_siblings_blend_as_before() {
     let d = temp("golden");
     let b = base(&d, "rock_n.png");
-    let wave = |a: f32, c: f32| move |x: u32, y: u32| [0.5 + 0.3 * (x as f32 * a).sin(), 0.5 + 0.25 * (y as f32 * c).cos(), 0.9, 1.0];
+    let wave = |a: f32, c: f32| {
+        move |x: u32, y: u32| {
+            [
+                0.5 + 0.3 * (x as f32 * a).sin(),
+                0.5 + 0.25 * (y as f32 * c).cos(),
+                0.9,
+                1.0,
+            ]
+        }
+    };
     let grey = |a: f32| {
         move |x: u32, y: u32| {
             let v = 0.5 + 0.4 * (x as f32 * a).sin() * (y as f32 * 0.3).cos();
@@ -761,20 +969,37 @@ fn all_five_siblings_blend_as_before() {
         }
     };
     png(&d, "rock_bent.png", wave(0.15, 0.25));
-    png(&d, "rock_bent_mask.png", |x, _| [x as f32 / 15.0, 0.0, 0.0, 1.0]);
+    png(&d, "rock_bent_mask.png", |x, _| {
+        [x as f32 / 15.0, 0.0, 0.0, 1.0]
+    });
     png(&d, "rock_bump.png", grey(0.4));
-    png(&d, "rock_bump_mask.png", |_, y| [y as f32 / 15.0, 1.0, 0.2, 1.0]);
+    png(&d, "rock_bump_mask.png", |_, y| {
+        [y as f32 / 15.0, 1.0, 0.2, 1.0]
+    });
     png(&d, "rock_bump2.png", grey(0.9));
     png(&d, "rock_detail.png", wave(0.5, 0.7));
-    png(&d, "rock_detail_mask.png", |x, y| [((x + y) % 4) as f32 / 3.0, 0.0, 0.0, 1.0]);
+    png(&d, "rock_detail_mask.png", |x, y| {
+        [((x + y) % 4) as f32 / 3.0, 0.0, 0.0, 1.0]
+    });
     png(&d, "rock_detail2.png", wave(0.9, 0.4));
-    png(&d, "rock_ao.png", |x, y| [((x as f32 - 8.0).hypot(y as f32 - 8.0) / 11.0).min(1.0), 0.0, 1.0, 1.0]);
+    png(&d, "rock_ao.png", |x, y| {
+        [
+            ((x as f32 - 8.0).hypot(y as f32 - 8.0) / 11.0).min(1.0),
+            0.0,
+            1.0,
+            1.0,
+        ]
+    });
     let mut h = rig();
     open(&mut h, &b);
     let out = h.state().outputs.clone().expect("an output");
     for (i, want) in GOLDEN {
         for c in 0..3 {
-            assert!((out.px[i][c] - want[c]).abs() < 1e-6, "texel {i}: {:?} vs {want:?}", out.px[i]);
+            assert!(
+                (out.px[i][c] - want[c]).abs() < 1e-6,
+                "texel {i}: {:?} vs {want:?}",
+                out.px[i]
+            );
         }
     }
     // The layers did something: the base alone gives other pixels.
@@ -782,7 +1007,11 @@ fn all_five_siblings_blend_as_before() {
     let mut plain = rig();
     open(&mut plain, &base(&alone, "rock_n.png"));
     let p = plain.state().outputs.clone().expect("an output");
-    assert!(out.px.iter().zip(&p.px).any(|(a, b)| (a[0] - b[0]).abs() > 1e-3));
+    assert!(out
+        .px
+        .iter()
+        .zip(&p.px)
+        .any(|(a, b)| (a[0] - b[0]).abs() > 1e-3));
 }
 
 fn uids(h: &Harness<'_, RnmTab>) -> Vec<u64> {
@@ -817,7 +1046,10 @@ fn three(name: &str) -> (Harness<'static, RnmTab>, PathBuf) {
 fn dragging_a_layer_below_the_last_moves_it_there() {
     let (mut h, _d) = three("drag-last");
     let (before, sent) = (uids(&h), h.state().jobs_sent);
-    let below = h.get_by_role_and_label(Role::Button, "Add layer").rect().center();
+    let below = h
+        .get_by_role_and_label(Role::Button, "Add layer")
+        .rect()
+        .center();
     drag(&mut h, 1, below);
     settle(&mut h);
     assert_eq!(uids(&h), [before[1], before[2], before[0]]);
@@ -859,7 +1091,10 @@ fn escape_cancels_a_drag() {
     let (mut h, _d) = three("drag-escape");
     let before = uids(&h);
     let from = h.get_by_label("Drag layer 1").rect().center();
-    let below = h.get_by_role_and_label(Role::Button, "Add layer").rect().center();
+    let below = h
+        .get_by_role_and_label(Role::Button, "Add layer")
+        .rect()
+        .center();
     h.drag_at(from);
     h.run_steps(1);
     h.hover_at(below);
@@ -877,7 +1112,10 @@ fn the_font_has_every_symbol_the_column_draws() {
     h.run_steps(2);
     let font = egui::FontId::proportional(14.0);
     for g in texalith::rnm::tab::GLYPHS {
-        assert!(h.ctx.fonts_mut(|f| f.has_glyphs(&font, g)), "{g} would draw as an empty box");
+        assert!(
+            h.ctx.fonts_mut(|f| f.has_glyphs(&font, g)),
+            "{g} would draw as an empty box"
+        );
     }
 }
 
@@ -887,12 +1125,18 @@ fn a_mask_cleared_while_it_loads_stays_cleared() {
     let mut h = rig();
     open(&mut h, &base(&d, "rock_n.png"));
     let uid = add(&mut h, Kind::Detail, &layer(&d, "rock_detail.png"));
-    let slot = Slot { layer: uid, part: Part::Mask };
+    let slot = Slot {
+        layer: uid,
+        part: Part::Mask,
+    };
     let ctx = h.ctx.clone();
     h.state_mut().fill(slot, layer(&d, "mask.png"), &ctx);
     h.state_mut().clear(slot);
     settle(&mut h);
-    assert!(h.state().layers[0].mask.is_none(), "the cleared mask came back when its file finished loading");
+    assert!(
+        h.state().layers[0].mask.is_none(),
+        "the cleared mask came back when its file finished loading"
+    );
 }
 
 #[test]
@@ -903,15 +1147,23 @@ fn the_last_file_chosen_for_a_slot_wins_over_a_slower_earlier_one() {
     let uid = add(&mut h, Kind::Detail, &layer(&d, "rock_detail.png"));
     // Large, so it is still being read when the small one lands.
     let slow = d.join("slow.png");
-    image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_fn(2048, 2048, |x, y| image::Rgba([(x * 31) as u16, (y * 17) as u16, 60000, 65535]))
-        .save(&slow)
-        .unwrap();
-    let slot = Slot { layer: uid, part: Part::File };
+    image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_fn(2048, 2048, |x, y| {
+        image::Rgba([(x * 31) as u16, (y * 17) as u16, 60000, 65535])
+    })
+    .save(&slow)
+    .unwrap();
+    let slot = Slot {
+        layer: uid,
+        part: Part::File,
+    };
     let ctx = h.ctx.clone();
     h.state_mut().fill(slot, slow, &ctx);
     h.state_mut().fill(slot, layer(&d, "fast.png"), &ctx);
     settle(&mut h);
-    let file = h.state().layers[0].file.as_ref().map(|l| l.source.path.file_name().unwrap().to_owned());
+    let file = h.state().layers[0]
+        .file
+        .as_ref()
+        .map(|l| l.source.path.file_name().unwrap().to_owned());
     assert_eq!(file.as_deref(), Some(std::ffi::OsStr::new("fast.png")));
 }
 
@@ -922,13 +1174,19 @@ fn a_value_that_comes_back_after_its_result_was_dropped_is_sent_again() {
     layer(&d, "rock_bump.png");
     let (job_tx, job_rx) = std::sync::mpsc::channel::<worker::Job>();
     let (_out_tx, out_rx) = std::sync::mpsc::channel();
-    let mut h = Harness::builder().with_size(egui::vec2(1280.0, 900.0)).with_step_dt(1.0 / 60.0).build_ui_state(
-        |ui, tab: &mut RnmTab| {
-            tab.drain();
-            egui::Panel::left("column").resizable(false).exact_size(COLUMN_WIDTH).show(ui, |ui| tab.draw_column(ui));
-        },
-        RnmTab::new(job_tx, out_rx),
-    );
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 900.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, tab: &mut RnmTab| {
+                tab.drain();
+                egui::Panel::left("column")
+                    .resizable(false)
+                    .exact_size(COLUMN_WIDTH)
+                    .show(ui, |ui| tab.draw_column(ui));
+            },
+            RnmTab::new(job_tx, out_rx),
+        );
     let ctx = h.ctx.clone();
     h.state_mut().open_base(b, &ctx);
     for _ in 0..500 {
@@ -940,7 +1198,10 @@ fn a_value_that_comes_back_after_its_result_was_dropped_is_sent_again() {
     }
     h.run_steps(2);
     let running = h.state().jobs_sent;
-    assert!(running > 0 && job_rx.try_iter().count() > 0, "a job is out and has no result yet");
+    assert!(
+        running > 0 && job_rx.try_iter().count() > 0,
+        "a job is out and has no result yet"
+    );
     let was = h.state().layers[0].set.strength;
     // The button is held (on nothing), so a changed value waits and the running job's result is dropped.
     let held = egui::pos2(900.0, 450.0);
@@ -952,7 +1213,11 @@ fn a_value_that_comes_back_after_its_result_was_dropped_is_sent_again() {
     h.step();
     h.drop_at(held);
     h.run_steps(2);
-    assert_eq!(h.state().jobs_sent, running + 1, "the dropped result's value is sent again");
+    assert_eq!(
+        h.state().jobs_sent,
+        running + 1,
+        "the dropped result's value is sent again"
+    );
 }
 
 #[test]
@@ -961,7 +1226,11 @@ fn save_is_off_while_a_save_runs() {
     let b = base(&d, "rock_n.png");
     let mut h = rig();
     open(&mut h, &b);
-    let off = |h: &Harness<'_, RnmTab>| h.get_by_role_and_label(Role::Button, "Save").accesskit_node().is_disabled();
+    let off = |h: &Harness<'_, RnmTab>| {
+        h.get_by_role_and_label(Role::Button, "Save")
+            .accesskit_node()
+            .is_disabled()
+    };
     assert!(!off(&h));
     let (gate, saving) = held_save(&h.ctx);
     h.state_mut().saving = Some(saving);
@@ -988,7 +1257,11 @@ fn a_name_open_in_another_tab_is_passed_over() {
     h.state_mut().elsewhere = vec![other.clone()];
     h.run_steps(2);
     press(&mut h, "Save");
-    assert!(d.join("rock_n2.png").is_file(), "status {:?}", h.state().status);
+    assert!(
+        d.join("rock_n2.png").is_file(),
+        "status {:?}",
+        h.state().status
+    );
     assert_eq!(std::fs::read(&other).unwrap(), before);
 }
 
@@ -1000,9 +1273,12 @@ fn a_file_over_8192_is_refused_from_its_header() {
     // Pixel data that cannot be decoded: only a reader that stopped at the header can name the size.
     let mut bytes = std::fs::read(&big).unwrap();
     let idat = bytes.windows(4).position(|w| w == b"IDAT").unwrap();
-    bytes[idat + 4..idat + 12].iter_mut().for_each(|b| *b ^= 0xff);
+    bytes[idat + 4..idat + 12]
+        .iter_mut()
+        .for_each(|b| *b ^= 0xff);
     std::fs::write(&big, bytes).unwrap();
-    const WHY: &str = "big_detail.png is 8193x1; the largest RNM output is 8192, so resize it first.";
+    const WHY: &str =
+        "big_detail.png is 8193x1; the largest RNM output is 8192, so resize it first.";
     let mut h = rig();
     open(&mut h, &big);
     assert_eq!(h.state().status, Some(Err(WHY.into())));
@@ -1011,7 +1287,14 @@ fn a_file_over_8192_is_refused_from_its_header() {
     open(&mut h, &base(&d, "rock_n.png"));
     let uid = add(&mut h, Kind::Detail, &big);
     assert_eq!(h.state().status, Some(Err(WHY.into())));
-    assert!(h.state().layers.iter().find(|l| l.uid == uid).unwrap().file.is_none());
+    assert!(h
+        .state()
+        .layers
+        .iter()
+        .find(|l| l.uid == uid)
+        .unwrap()
+        .file
+        .is_none());
 }
 
 #[test]
@@ -1024,15 +1307,32 @@ fn a_mask_and_an_ao_map_keep_one_channel() {
     open(&mut h, &b);
     let uid = add(&mut h, Kind::Bent, &f);
     let ctx = h.ctx.clone();
-    h.state_mut().fill(Slot { layer: uid, part: Part::Mask }, m.clone(), &ctx);
-    h.state_mut().fill(Slot { layer: uid, part: Part::Ao }, m, &ctx);
+    h.state_mut().fill(
+        Slot {
+            layer: uid,
+            part: Part::Mask,
+        },
+        m.clone(),
+        &ctx,
+    );
+    h.state_mut().fill(
+        Slot {
+            layer: uid,
+            part: Part::Ao,
+        },
+        m,
+        &ctx,
+    );
     settle(&mut h);
     let l = &h.state().layers[0];
     for plane in [l.mask.as_ref().unwrap(), l.ao.as_ref().unwrap()] {
         // The red channel only: a quarter of the memory of the four channels the file holds.
         let px: &Vec<f32> = &plane.img.px;
         assert_eq!(px.len(), 256);
-        assert!((px[15] - 1.0).abs() < 1e-4 && px[0] == 0.0, "red, not green or blue");
+        assert!(
+            (px[15] - 1.0).abs() < 1e-4 && px[0] == 0.0,
+            "red, not green or blue"
+        );
     }
 }
 
@@ -1046,10 +1346,21 @@ fn a_file_still_being_read_already_counts_as_open() {
     h.state_mut().open_base(b.clone(), &ctx);
     assert_eq!(h.state().open_files(), vec![b.clone()]);
     settle(&mut h);
-    assert_eq!(h.state().open_files(), vec![b.clone()], "and once only when it has arrived");
+    assert_eq!(
+        h.state().open_files(),
+        vec![b.clone()],
+        "and once only when it has arrived"
+    );
     let uid = h.state_mut().add_layer(Kind::Detail, &ctx);
     let f = layer(&d, "late_detail.png");
-    h.state_mut().fill(Slot { layer: uid, part: Part::File }, f.clone(), &ctx);
+    h.state_mut().fill(
+        Slot {
+            layer: uid,
+            part: Part::File,
+        },
+        f.clone(),
+        &ctx,
+    );
     assert_eq!(h.state().open_files(), vec![b, f]);
 }
 
@@ -1061,10 +1372,21 @@ fn a_question_is_not_closed_by_the_arrival_of_a_base_picked_before_it() {
     let path = d.join("taken.png");
     std::fs::write(&path, b"someone else's file").unwrap();
     let (gate, wait) = std::sync::mpsc::channel::<()>();
-    let saving = texalith::save::start(&h.ctx, vec![], Box::new(|w, k| format!("{w} written, {k} kept")), move || {
-        let _ = wait.recv();
-        vec![(MapKind::Rnm, texalith::export::Planned { path, bytes: vec![1, 2, 3] })]
-    });
+    let saving = texalith::save::start(
+        &h.ctx,
+        vec![],
+        Box::new(|w, k| format!("{w} written, {k} kept")),
+        move || {
+            let _ = wait.recv();
+            vec![(
+                MapKind::Rnm,
+                texalith::export::Planned {
+                    path,
+                    bytes: vec![1, 2, 3],
+                },
+            )]
+        },
+    );
     h.state_mut().saving = Some(saving);
     h.run_steps(2);
     // The pick, then the save's question, then the new base's arrival: all three before the next frame.
@@ -1073,7 +1395,10 @@ fn a_question_is_not_closed_by_the_arrival_of_a_base_picked_before_it() {
     gate.send(()).unwrap();
     std::thread::sleep(Duration::from_millis(200));
     settle(&mut h);
-    assert!(shown(&h, "Some files will be kept"), "the question is still there to answer");
+    assert!(
+        shown(&h, "Some files will be kept"),
+        "the question is still there to answer"
+    );
 }
 
 #[test]
@@ -1100,9 +1425,20 @@ fn picking_another_base_closes_the_dialog_and_the_status_line() {
     open(&mut h, &base(&d, "rock_n.png"));
     let path = d.join("taken.png");
     std::fs::write(&path, b"someone else's file").unwrap();
-    let saving = texalith::save::start(&h.ctx, vec![], Box::new(|w, k| format!("{w} written, {k} kept")), move || {
-        vec![(MapKind::Rnm, texalith::export::Planned { path, bytes: vec![1, 2, 3] })]
-    });
+    let saving = texalith::save::start(
+        &h.ctx,
+        vec![],
+        Box::new(|w, k| format!("{w} written, {k} kept")),
+        move || {
+            vec![(
+                MapKind::Rnm,
+                texalith::export::Planned {
+                    path,
+                    bytes: vec![1, 2, 3],
+                },
+            )]
+        },
+    );
     h.state_mut().saving = Some(saving);
     saved(&mut h);
     assert!(shown(&h, "Some files will be kept"));
@@ -1119,11 +1455,17 @@ fn the_save_button_stays_put_whatever_the_line_under_it_says() {
     open(&mut h, &base(&d, "rock_n.png"));
     let top = |h: &Harness<'_, RnmTab>| h.get_by_role_and_label(Role::Button, "Save").rect().min.y;
     let idle = top(&h);
-    let long = format!("Nothing to save: rock_n1.png in {} already matches", "a very long folder name ".repeat(12));
+    let long = format!(
+        "Nothing to save: rock_n1.png in {} already matches",
+        "a very long folder name ".repeat(12)
+    );
     h.state_mut().status = Some(Ok(long.clone()));
     h.run_steps(2);
     assert_eq!(top(&h), idle, "a long line");
-    assert!(h.query_by_label(&long).is_some(), "the whole line is still there to read");
+    assert!(
+        h.query_by_label(&long).is_some(),
+        "the whole line is still there to read"
+    );
     h.state_mut().status = Some(Err(long));
     h.run_steps(2);
     assert_eq!(top(&h), idle, "a long error");
@@ -1132,4 +1474,36 @@ fn the_save_button_stays_put_whatever_the_line_under_it_says() {
     h.state_mut().saving = Some(saving);
     h.run_steps(2);
     assert_eq!(top(&h), idle, "while a save runs");
+}
+
+#[test]
+fn dropping_a_file_opens_the_base_and_clears_a_stale_error() {
+    #[derive(Debug)]
+    struct LocalDrop(PathBuf);
+    impl egui::DroppedFile for LocalDrop {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+    let d = temp("drop-base");
+    let p = base(&d, "rock_n.png");
+    let mut h = rig();
+    h.state_mut().status = Some(Err("old error".into()));
+    h.input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(LocalDrop(p.clone())));
+    settle(&mut h);
+    let start = std::time::Instant::now();
+    while h.state().base.is_none() {
+        assert!(start.elapsed().as_secs() < 10, "dropped base did not open");
+        h.step();
+    }
+    assert_eq!(h.state().base.as_ref().unwrap().0.path, p);
+    assert!(
+        h.state().status.is_none(),
+        "stale Err should clear on valid base"
+    );
 }

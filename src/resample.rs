@@ -1,7 +1,7 @@
 //! Area and bilinear resampling. Copied from Tessalith at 36384560 (GPL-3.0): engine's `area_resample`
 //! (`crates/engine/src/mips.rs`) is crate-private, and `rnm::blend::resample` goes in Tessalith 3.0.
-use engine::image::Rgba32F;
 use std::borrow::Cow;
+use texcore::image::Rgba32F;
 
 /// Per destination texel, the source texels it covers and their area shares (`n` → `m` along one axis); the shares
 /// of one destination texel sum to 1.
@@ -48,13 +48,19 @@ fn area_resample(prev: &Rgba32F, (w, h): (u32, u32)) -> Rgba32F {
 /// `img` at `size`: borrowed as it is when equal, the area filter when no axis grows, else bilinear (texel centres,
 /// clamped edges).
 pub fn resample(img: &Rgba32F, size: (u32, u32)) -> Cow<'_, Rgba32F> {
+    if img.width == 0 || img.height == 0 || size.0 == 0 || size.1 == 0 {
+        return Cow::Owned(Rgba32F::new(size.0, size.1, [0.0; 4]));
+    }
     if (img.width, img.height) == size {
         return Cow::Borrowed(img);
     }
     if img.width >= size.0 && img.height >= size.1 {
         return Cow::Owned(area_resample(img, size));
     }
-    let (sx, sy) = (img.width as f32 / size.0 as f32, img.height as f32 / size.1 as f32);
+    let (sx, sy) = (
+        img.width as f32 / size.0 as f32,
+        img.height as f32 / size.1 as f32,
+    );
     let axis = |o: u32, s: f32, n: u32| {
         let f = ((o as f32 + 0.5) * s - 0.5).clamp(0.0, (n - 1) as f32);
         let i = f.floor() as u32;
@@ -65,7 +71,12 @@ pub fn resample(img: &Rgba32F, size: (u32, u32)) -> Cow<'_, Rgba32F> {
         let (y0, y1, ty) = axis(y, sy, img.height);
         for x in 0..size.0 {
             let (x0, x1, tx) = axis(x, sx, img.width);
-            let (a, b, c, d) = (img.at(x0, y0), img.at(x1, y0), img.at(x0, y1), img.at(x1, y1));
+            let (a, b, c, d) = (
+                img.at(x0, y0),
+                img.at(x1, y0),
+                img.at(x0, y1),
+                img.at(x1, y1),
+            );
             let px = out.at_mut(x, y);
             for i in 0..4 {
                 let top = a[i] + (b[i] - a[i]) * tx;
@@ -83,8 +94,23 @@ mod tests {
 
     #[test]
     fn a_box_down_keeps_the_mean() {
-        let img = Rgba32F { width: 4, height: 4, px: (0..16).map(|i| [i as f32; 4]).collect() };
+        let img = Rgba32F {
+            width: 4,
+            height: 4,
+            px: (0..16).map(|i| [i as f32; 4]).collect(),
+        };
         let r = resample(&img, (2, 2));
-        assert_eq!(r.px.iter().map(|p| p[0]).collect::<Vec<_>>(), vec![2.5, 4.5, 10.5, 12.5]);
+        assert_eq!(
+            r.px.iter().map(|p| p[0]).collect::<Vec<_>>(),
+            vec![2.5, 4.5, 10.5, 12.5]
+        );
+    }
+
+    #[test]
+    fn zero_sized_images_do_not_panic() {
+        let empty = Rgba32F::new(0, 0, [0.0; 4]);
+        let r = resample(&empty, (4, 4));
+        assert_eq!((r.width, r.height), (4, 4));
+        assert!(r.px.iter().all(|p| *p == [0.0; 4]));
     }
 }

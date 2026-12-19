@@ -9,6 +9,25 @@
 - The 3D preview shows the result lit, with the albedo, the normal and the roughness bound. A mask can be shown as metal there.
 - **Save** writes `<base>_roughness.png` with the whole recipe in its marker.
 
+### Built on Tessalith 3.6 (texcore & latest render3d)
+
+- Built against Tessalith `main` (3.6.0, commit `d982a2265`, after v3.5.0) and Rust `1.100.1`.
+- The 3D preview's shader files are inside `texalith.exe`. The zip has no `cs-shaders` folder, and the preview can no longer fail because that folder is missing.
+- `texalith.exe` no longer contains Tessalith's texture encoders (`engine`, `encoders-sys`, `bcenc`). Texalith now builds on Tessalith's encoder-free `texcore` crate; `engine` is a dev-dependency for `tests/cube_contract.rs` only.
+- Under **Community Shaders**, the Preview panel shows `1.9.0 (AIO build 2026-10-03)`.
+- Unlicense text for `WetnessEffects/optimized-ggx.hlsli` now ships in `LICENSES/community-shaders/`.
+
+### Command line
+
+- `texalith.exe` now includes a native CLI for scripts and agents (`material`, `rnm`, `cubemap`, `roughness`, `inspect`) with `--json`, `--dry-run`, `--overwrite`, `--no-backup`, `--layers-json`, and Tessalith `sdc`-compatible exit codes (`0`, `2`, `3`, `4`).
+
+### Polish & performance
+
+- Drag-and-drop opening now works on **RNM** and **Cubemap** as well as **Material** and **Roughness**.
+- The **Preview** panel displays Texalith's version.
+- Roughness tab fixes: stale normal/mask loads from an old albedo are ignored, the misleading "no range" line for shape signals is hidden while a newly chosen normal prepares, switching Normal's green from **Guess** to its guessed value reuses the prepared set, drafts reuse the full-res packed albedo and normal when available, and stale error lines clear when a valid file opens (also in **RNM**).
+- Hot-path allocation and I/O cleanup (`rust-hot-paths`): zero-alloc ASCII suffix matching, cached `free_name` lookups per tab, in-place `elsewhere` sync, `Arc`-shared preview DDS buffers, deferred Save/reset hover formatting, plus settled-frame allocation budget tests (`tests/alloc_frame.rs`).
+
 ## 0.1.1
 
 ### Sliders and preview

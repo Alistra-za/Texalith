@@ -8,13 +8,14 @@ use crate::rnm::tab::RnmTab;
 use crate::rough::tab::RoughTab;
 use crate::settle;
 use crate::tab::{slider_row, Row, Tab, COLUMN_WIDTH};
-use std::sync::Arc;
 use crate::view2d::{self, View2d};
 use eframe::egui;
 use render3d::scene::{AUTO_PITCH, AUTO_YAW};
 use render3d::Builtin;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::Arc;
 
 /// The accessible name of the frame.
 pub const FRAME_LABEL: &str = "3D preview";
@@ -33,8 +34,6 @@ const REST_SECONDS: f64 = 0.15;
 #[derive(Clone, Copy, Default)]
 pub struct FrameCost {
     pub render_ms: f64,
-    /// From asking for the frame to its texture being set.
-    pub latency_ms: f64,
 }
 
 /// Which tab's column is shown and feeds the preview.
@@ -60,7 +59,7 @@ pub struct App {
     moved_at: Option<f64>,
     in_flight: bool,
     texture: Option<egui::TextureHandle>,
-    /// Build name and short fingerprint, shown so a preview can be tied to its shaders.
+    /// The Community Shaders build the preview draws with.
     pub shaders_label: String,
     adapter: Option<(String, bool)>,
     pub error: Option<String>,
@@ -90,6 +89,8 @@ pub struct App {
     slots: Option<Arc<Maps>>,
     /// What the preview was last told about the `p` map's flat level.
     white: bool,
+    /// True when maps changed while in 2D view and must be pushed when returning to 3D.
+    preview_dirty: bool,
 }
 
 fn form_name(f: Builtin) -> &'static str {
@@ -101,8 +102,28 @@ fn form_name(f: Builtin) -> &'static str {
     }
 }
 
+/// Updates `target` only when the other tabs' open file paths actually changed (zero alloc on settled frames).
+fn sync_elsewhere<'a>(target: &mut Vec<PathBuf>, iter: impl Iterator<Item = &'a Path> + Clone) {
+    let same = {
+        let mut it = iter.clone();
+        target.iter().all(|p| it.next() == Some(p.as_path())) && it.next().is_none()
+    };
+    if !same {
+        target.clear();
+        target.extend(iter.map(Path::to_path_buf));
+    }
+}
+
 impl App {
-    pub fn new(tx: Sender<Cmd>, rx: Receiver<Reply>, shaders_label: String, tab: Tab, rnm: RnmTab, cube: CubeTab, rough: RoughTab) -> App {
+    pub fn new(
+        tx: Sender<Cmd>,
+        rx: Receiver<Reply>,
+        shaders_label: String,
+        tab: Tab,
+        rnm: RnmTab,
+        cube: CubeTab,
+        rough: RoughTab,
+    ) -> App {
         App {
             tx,
             rx,
@@ -132,28 +153,48 @@ impl App {
             flat: false,
             cube_flat: true,
             view2d: View2d::default(),
-            view2d_rnm: View2d { map: MapKind::Rnm, repeat: false },
+            view2d_rnm: View2d {
+                map: MapKind::Rnm,
+                repeat: false,
+            },
             textures: HashMap::new(),
             slots: None,
             white: false,
+            preview_dirty: false,
         }
     }
 
     /// The Material tab's parallax map rests on white.
     fn white(&self) -> bool {
         // The newest settings, not the ones behind the outputs: a job in between corrects it when it lands.
-        let on = |s: &crate::from_normal::settings::Settings| s.ticks.parallax && s.parallax.flat == FlatLevel::White;
+        let on = |s: &crate::from_normal::settings::Settings| {
+            s.ticks.parallax && s.parallax.flat == FlatLevel::White
+        };
         self.mode == Mode::FromNormal && self.tab.settings.as_ref().is_some_and(on)
     }
 
     /// The active tab's maps for the preview, when it has outputs.
     fn active_maps(&self) -> Option<Arc<Maps>> {
         // The threads pack them (`finish` in each worker); only an output made without its thread is packed here.
-        let or_pack = |packed: &Option<Arc<Maps>>, pack: &dyn Fn() -> Maps| packed.clone().unwrap_or_else(|| Arc::new(pack()));
+        let or_pack = |packed: &Option<Arc<Maps>>, pack: &dyn Fn() -> Maps| {
+            packed.clone().unwrap_or_else(|| Arc::new(pack()))
+        };
         match self.mode {
-            Mode::FromNormal => self.tab.outputs.as_ref().map(|o| or_pack(&o.preview, &|| preview_maps::maps_for(o))),
-            Mode::Rnm => self.rnm.outputs.as_ref().map(|o| or_pack(&o.preview, &|| preview_maps::normal_only(o.size, &o.px))),
-            Mode::Cube => self.cube.outputs.as_ref().map(|o| or_pack(&o.preview, &|| preview_maps::cube_only(&o.cube))),
+            Mode::FromNormal => self
+                .tab
+                .outputs
+                .as_ref()
+                .map(|o| or_pack(&o.preview, &|| preview_maps::maps_for(o))),
+            Mode::Rnm => self
+                .rnm
+                .outputs
+                .as_ref()
+                .map(|o| or_pack(&o.preview, &|| preview_maps::normal_only(o.size, &o.px))),
+            Mode::Cube => self
+                .cube
+                .outputs
+                .as_ref()
+                .map(|o| or_pack(&o.preview, &|| preview_maps::cube_only(&o.cube))),
             // Its thread packs every output; one made without it has nothing to show lit.
             Mode::Roughness => self.rough.outputs.as_ref().and_then(|o| o.preview.clone()),
         }
@@ -173,20 +214,23 @@ impl App {
     fn push_maps(&mut self) {
         let maps = self.active_maps().unwrap_or_default();
         let white = self.white();
-        // shortcut: each changed map is copied once here for the render thread (about 90 MB at 4096); carry an Arc
-        // in Cmd if that copy shows as a stall.
         match &self.slots {
             Some(old) if old.len() == maps.len() && maps.keys().all(|k| old.contains_key(k)) => {
                 if white != self.white {
                     self.send(Cmd::SetWhite(white));
                 }
                 for (k, b) in maps.iter() {
-                    if old[k] != *b {
-                        self.send(Cmd::SwapMap(k, b.clone()));
+                    if !Arc::ptr_eq(&old[k], b) && *old[k] != **b {
+                        self.send(Cmd::SwapMap(k, Arc::clone(b)));
                     }
                 }
             }
-            _ => self.send(Cmd::SetContent(Content { form: self.form, displacement: self.displacement, maps: (*maps).clone(), white })),
+            _ => self.send(Cmd::SetContent(Content {
+                form: self.form,
+                displacement: self.displacement,
+                maps: (*maps).clone(),
+                white,
+            })),
         }
         self.slots = Some(maps);
         self.white = white;
@@ -203,11 +247,13 @@ impl App {
         self.shown += 1;
         self.cost = FrameCost {
             render_ms: f.render_ms,
-            latency_ms: f.asked.elapsed().as_secs_f64() * 1e3,
         };
         match &mut self.texture {
             Some(t) => t.set(f.image, egui::TextureOptions::LINEAR),
-            None => self.texture = Some(ctx.load_texture("preview", f.image, egui::TextureOptions::LINEAR)),
+            None => {
+                self.texture =
+                    Some(ctx.load_texture("preview", f.image, egui::TextureOptions::LINEAR))
+            }
         }
     }
 
@@ -216,21 +262,20 @@ impl App {
         let mut newest = None;
         loop {
             match self.rx.try_recv() {
-                Ok(Reply::Ready { adapter, warp, fingerprint }) => {
-                    self.adapter = Some((adapter, warp));
-                    let short = fingerprint.get(..12).unwrap_or(&fingerprint);
-                    self.shaders_label = format!("{} ({short})", self.shaders_label);
-                }
+                Ok(Reply::Ready { adapter, warp }) => self.adapter = Some((adapter, warp)),
                 Ok(Reply::Frame(f)) => newest = Some(f),
-                Ok(Reply::Recovered { adapter, warp, .. }) => self.adapter = Some((adapter, warp)),
+                Ok(Reply::Recovered { adapter, warp }) => self.adapter = Some((adapter, warp)),
                 Ok(Reply::Failed(e)) => {
                     self.in_flight = false;
                     self.error = Some(e);
+                    newest = None;
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.in_flight = false;
-                    self.error.get_or_insert_with(|| "The preview stopped. Restart Texalith.".into());
+                    self.error
+                        .get_or_insert_with(|| "The preview stopped. Restart Texalith.".into());
+                    newest = None;
                     break;
                 }
             }
@@ -243,7 +288,12 @@ impl App {
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         self.drain(ui.ctx());
         // Every tab drains every frame; only the active tab's new outputs reach the preview.
-        let (from_normal, rnm, cube, rough) = (self.tab.drain(), self.rnm.drain(), self.cube.drain(), self.rough.drain());
+        let (from_normal, rnm, cube, rough) = (
+            self.tab.drain(),
+            self.rnm.drain(),
+            self.cube.drain(),
+            self.rough.drain(),
+        );
         if cube {
             self.cube_texture = None;
         }
@@ -263,7 +313,12 @@ impl App {
         };
         if cleared || new {
             self.textures.clear();
-            self.push_maps();
+            if self.is_flat() {
+                self.preview_dirty = true;
+            } else {
+                self.preview_dirty = false;
+                self.push_maps();
+            }
         }
         // The column's maximum leaves the controls their width and the centre its minimum (egui-ui-rules 2.3).
         let max = (ui.available_width() - PANEL_WIDTH - CENTRE_MIN).max(COLUMN_MIN);
@@ -281,22 +336,45 @@ impl App {
                     ui.selectable_value(&mut self.mode, Mode::Roughness, "Roughness");
                 });
                 // A file open in one tab is kept by every tab's Save.
-                let (m, r, c, g) = (self.tab.open_files(), self.rnm.open_files(), self.cube.open_files(), self.rough.open_files());
-                match before {
+                match self.mode {
                     Mode::FromNormal => {
-                        self.tab.elsewhere = [r, c, g].concat();
+                        sync_elsewhere(
+                            &mut self.tab.elsewhere,
+                            self.rnm
+                                .open_file_paths()
+                                .chain(self.cube.open_file_paths())
+                                .chain(self.rough.open_file_paths()),
+                        );
                         self.tab.draw_column(ui)
                     }
                     Mode::Rnm => {
-                        self.rnm.elsewhere = [m, c, g].concat();
+                        sync_elsewhere(
+                            &mut self.rnm.elsewhere,
+                            self.tab
+                                .open_file_paths()
+                                .chain(self.cube.open_file_paths())
+                                .chain(self.rough.open_file_paths()),
+                        );
                         self.rnm.draw_column(ui)
                     }
                     Mode::Cube => {
-                        self.cube.elsewhere = [m, r, g].concat();
+                        sync_elsewhere(
+                            &mut self.cube.elsewhere,
+                            self.tab
+                                .open_file_paths()
+                                .chain(self.rnm.open_file_paths())
+                                .chain(self.rough.open_file_paths()),
+                        );
                         self.cube.draw_column(ui)
                     }
                     Mode::Roughness => {
-                        self.rough.elsewhere = [m, r, c].concat();
+                        sync_elsewhere(
+                            &mut self.rough.elsewhere,
+                            self.tab
+                                .open_file_paths()
+                                .chain(self.rnm.open_file_paths())
+                                .chain(self.cube.open_file_paths()),
+                        );
                         self.rough.draw_column(ui);
                         // A pick, or Show mask: both happen in the 2D view.
                         if self.rough.take_flat() {
@@ -309,6 +387,15 @@ impl App {
             // A reload with the new tab's maps, so no swap lands on the other tab's slots.
             self.textures.clear();
             self.slots = None;
+            if self.is_flat() {
+                self.preview_dirty = true;
+            } else {
+                self.preview_dirty = false;
+                self.push_maps();
+            }
+        }
+        if !self.is_flat() && self.preview_dirty {
+            self.preview_dirty = false;
             self.push_maps();
         }
         egui::Panel::right("controls")
@@ -322,7 +409,11 @@ impl App {
 
     fn centre(&mut self, ui: &mut egui::Ui) {
         let cube = self.mode == Mode::Cube;
-        let flat = if cube { &mut self.cube_flat } else { &mut self.flat };
+        let flat = if cube {
+            &mut self.cube_flat
+        } else {
+            &mut self.flat
+        };
         ui.horizontal(|ui| {
             ui.add_space(8.0);
             ui.selectable_value(flat, false, "3D");
@@ -343,6 +434,10 @@ impl App {
             return;
         }
         if !self.is_flat() {
+            if self.preview_dirty {
+                self.preview_dirty = false;
+                self.push_maps();
+            }
             return self.viewport(ui);
         }
         if let (true, Some(o)) = (cube, self.cube.outputs.clone()) {
@@ -359,18 +454,38 @@ impl App {
             }
             return;
         }
-        let empty = match (self.mode, self.tab.outputs.clone(), self.rnm.outputs.clone()) {
+        let empty = match (
+            self.mode,
+            self.tab.outputs.clone(),
+            self.rnm.outputs.clone(),
+        ) {
             (Mode::FromNormal, Some(o), _) => {
                 let image = |k| view2d::image(&o, k);
-                view2d::draw(ui, &mut self.view2d, o.size, &view2d::kinds(&o), &image, &mut self.textures);
+                view2d::draw(
+                    ui,
+                    &mut self.view2d,
+                    o.size,
+                    &view2d::kinds(&o),
+                    &image,
+                    &mut self.textures,
+                );
                 None
             }
             (Mode::Rnm, _, Some(o)) => {
                 let image = |_| view2d::rgb_image(o.size, &o.px);
-                view2d::draw(ui, &mut self.view2d_rnm, o.size, &[MapKind::Rnm], &image, &mut self.textures);
+                view2d::draw(
+                    ui,
+                    &mut self.view2d_rnm,
+                    o.size,
+                    &[MapKind::Rnm],
+                    &image,
+                    &mut self.textures,
+                );
                 None
             }
-            (Mode::FromNormal, None, _) => Some("Open a normal or height map to see its maps here."),
+            (Mode::FromNormal, None, _) => {
+                Some("Open a normal or height map to see its maps here.")
+            }
             (Mode::Rnm, _, None) => Some("Open a base normal to see the blend here."),
             (Mode::Cube | Mode::Roughness, _, _) => unreachable!("these centres returned above"), // their own views, or an empty line
         };
@@ -401,13 +516,17 @@ impl App {
             ui.add_space(4.0);
             // The cube's ball has no parallax map, and the Roughness tab binds none.
             if !matches!(self.mode, Mode::Cube | Mode::Roughness) {
-                let slider = ui.add(egui::Slider::new(&mut self.displacement, 0.0..=3.0).text("Parallax scale"));
+                let slider = ui.add(
+                    egui::Slider::new(&mut self.displacement, 0.0..=3.0).text("Parallax scale"),
+                );
                 if slider.changed() {
                     self.send(Cmd::SetDisplacement(self.displacement));
                 }
                 ui.scope(|ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                    ui.small("Preview only. How deep the parallax map looks here. It is not saved.");
+                    ui.small(
+                        "Preview only. How deep the parallax map looks here. It is not saved.",
+                    );
                 });
                 ui.add_space(4.0);
             }
@@ -439,6 +558,7 @@ impl App {
             settle::set_rest(ui.ctx(), f64::from(delay));
         }
         ui.separator();
+        ui.small(concat!("Texalith ", env!("CARGO_PKG_VERSION")));
         ui.small("Community Shaders");
         ui.add(egui::Label::new(egui::RichText::new(&self.shaders_label).small()).truncate());
         if let Some((name, warp)) = &self.adapter {
@@ -469,7 +589,8 @@ impl App {
     }
 
     fn viewport(&mut self, ui: &mut egui::Ui) {
-        let (rect, resp) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+        let (rect, resp) =
+            ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, FRAME_LABEL));
         // Same gestures and rates as Tessalith's viewport.
         if resp.double_clicked() {
@@ -527,7 +648,11 @@ impl App {
         if moving {
             ctx.request_repaint_after_secs(REST_SECONDS as f32);
         }
-        let scale = if moving { (MOVING_PIXELS / (w * h).max(1.0)).sqrt().min(1.0) } else { 1.0 };
+        let scale = if moving {
+            (MOVING_PIXELS / (w * h).max(1.0)).sqrt().min(1.0)
+        } else {
+            1.0
+        };
         let view = View {
             yaw: self.yaw,
             pitch: self.pitch,

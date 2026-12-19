@@ -56,7 +56,11 @@ fn encode(width: u32, height: u32, color: png::ColorType, samples: Vec<u8>, m: &
     // larger; a sparse one is 50 % larger, and a mostly flat map 3 times (6 MB, not 2 MB).
     e.set_compression(png::Compression::Fast);
     // Writing to a Vec cannot fail, and the JSON of plain fields always serialises.
-    e.add_itxt_chunk(KEYWORD.into(), serde_json::to_string(&m).expect("marker JSON")).expect("iTXt chunk");
+    e.add_itxt_chunk(
+        KEYWORD.into(),
+        serde_json::to_string(&m).expect("marker JSON"),
+    )
+    .expect("iTXt chunk");
     e.write_header()
         .and_then(|mut w| w.write_image_data(&samples))
         .expect("PNG into memory");
@@ -65,12 +69,22 @@ fn encode(width: u32, height: u32, color: png::ColorType, samples: Vec<u8>, m: &
 
 /// A 16-bit grey PNG with `m` as its marker; `m.pixels_sha256` is filled in here. Codes `round(clamp(v, 0, 1)·65535)`.
 pub fn encode_gray16(width: u32, height: u32, px: &[f32], m: &Marker) -> Vec<u8> {
-    encode(width, height, png::ColorType::Grayscale, px.iter().flat_map(|&v| code(v)).collect(), m)
+    encode(
+        width,
+        height,
+        png::ColorType::Grayscale,
+        px.iter().flat_map(|&v| code(v)).collect(),
+        m,
+    )
 }
 
 /// A 16-bit RGB PNG (alpha dropped) with `m` as its marker.
 pub fn encode_rgb16(width: u32, height: u32, px: &[[f32; 4]], m: &Marker) -> Vec<u8> {
-    let samples = px.iter().flat_map(|p| [code(p[0]), code(p[1]), code(p[2])]).flatten().collect();
+    let samples = px
+        .iter()
+        .flat_map(|p| [code(p[0]), code(p[1]), code(p[2])])
+        .flatten()
+        .collect();
     encode(width, height, png::ColorType::Rgb, samples, m)
 }
 
@@ -86,12 +100,34 @@ fn marker_in(info: &png::Info) -> Option<Marker> {
     serde_json::from_str(&chunk.get_text().ok()?).ok()
 }
 
+/// SHA-256 hex of 16-bit big-endian gray samples matching [`encode_gray16`], without PNG encoding.
+pub fn gray16_sha256(px: &[f32]) -> String {
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 4096];
+    let mut n = 0usize;
+    for &v in px {
+        let c = code(v);
+        buf[n] = c[0];
+        buf[n + 1] = c[1];
+        n += 2;
+        if n == buf.len() {
+            hasher.update(buf);
+            n = 0;
+        }
+    }
+    if n > 0 {
+        hasher.update(&buf[..n]);
+    }
+    format!("{:x}", hasher.finalize())
+}
+
 /// The marker and the decoded samples, or `None` when the bytes are not a PNG.
 fn decode(png: &[u8]) -> Option<(Option<Marker>, Vec<u8>)> {
     let mut r = png::Decoder::new(Cursor::new(png)).read_info().ok()?;
     let mut buf = vec![0; r.output_buffer_size()?];
     let info = r.next_frame(&mut buf).ok()?;
     buf.truncate(info.buffer_size());
+    r.finish().ok()?;
     Some((marker_in(r.info()), buf))
 }
 
@@ -106,19 +142,30 @@ pub fn read(png: &[u8]) -> Option<Marker> {
     })
 }
 
-/// The longest side of any file Texalith writes: an RNM blend's.
+/// The longest side of any square/RNM file Texalith writes.
 pub const MAX_SIDE: u32 = 8192;
 
-/// The PNG's header says no side exceeds the largest output, `MAX_SIDE`. Reads the header only, so a huge file is
-/// never decoded.
+/// The largest cubemap face edge Texalith writes (horizontal 6:1 strip up to `12288x2048`).
+pub const MAX_CUBE_SIDE: u32 = 2048;
+
+/// The PNG's header says it fits Texalith's largest output (`MAX_SIDE` or a 6:1 cubemap strip up to `MAX_CUBE_SIDE`).
+/// Reads the header only, so a huge file is never decoded.
 pub fn fits(png: &[u8]) -> bool {
-    png::Decoder::new(Cursor::new(png)).read_info().is_ok_and(|r| r.info().width <= MAX_SIDE && r.info().height <= MAX_SIDE)
+    png::Decoder::new(Cursor::new(png))
+        .read_info()
+        .is_ok_and(|r| {
+            let info = r.info();
+            let (w, h) = (info.width, info.height);
+            (w <= MAX_SIDE && h <= MAX_SIDE) || (h <= MAX_CUBE_SIDE && w == h.saturating_mul(6))
+        })
 }
 
-/// A marker exists and its pixel hash matches the decoded pixels. A PNG larger than any output is never ours and is
-/// not decoded.
+/// A marker exists and its pixel hash matches the decoded pixels. Checks header size and marker presence before
+/// decoding so huge foreign PNGs are never decompressed.
 pub fn is_ours(png: &[u8]) -> bool {
-    fits(png) && matches!(decode(png), Some((Some(m), px)) if m.tool == KEYWORD && m.pixels_sha256 == sha256_hex(&px))
+    fits(png)
+        && read(png).is_some_and(|m| m.tool == KEYWORD)
+        && matches!(decode(png), Some((Some(m), px)) if m.tool == KEYWORD && m.pixels_sha256 == sha256_hex(&px))
 }
 
 #[cfg(test)]
@@ -146,7 +193,8 @@ pub(crate) mod tests {
         let mut e = png::Encoder::new(&mut out, w, h);
         e.set_color(png::ColorType::Grayscale);
         e.set_depth(png::BitDepth::Sixteen);
-        e.add_itxt_chunk(KEYWORD.into(), serde_json::to_string(m).unwrap()).unwrap();
+        e.add_itxt_chunk(KEYWORD.into(), serde_json::to_string(m).unwrap())
+            .unwrap();
         e.write_header().unwrap().write_image_data(&px).unwrap();
         out
     }
@@ -163,7 +211,9 @@ pub(crate) mod tests {
     }
 
     fn decode_gray(png: &[u8]) -> (u32, u32, Vec<u8>) {
-        let mut r = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
+        let mut r = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
         let mut buf = vec![0; r.output_buffer_size().unwrap()];
         let info = r.next_frame(&mut buf).unwrap();
         buf.truncate(info.buffer_size());
@@ -178,7 +228,10 @@ pub(crate) mod tests {
         for b in &mut png[idat + 4..idat + 12] {
             *b ^= 0xff;
         }
-        assert!(decode(&png).is_none(), "the test's damage stops a full decode");
+        assert!(
+            decode(&png).is_none(),
+            "the test's damage stops a full decode"
+        );
         assert_eq!(read(&png).unwrap().kind, MapKind::HeightData);
     }
 
@@ -215,7 +268,9 @@ pub(crate) mod tests {
         let alphas = [0.0, 0.25, 1.0, 0.5, 0.75, 0.1];
         let px: Vec<[f32; 4]> = alphas.iter().map(|&a| [0.5, 0.5, 1.0, a]).collect();
         let png = encode_rgba16(3, 2, &px, &sample(MapKind::Rnm));
-        let mut r = png::Decoder::new(std::io::Cursor::new(&png)).read_info().unwrap();
+        let mut r = png::Decoder::new(std::io::Cursor::new(&png))
+            .read_info()
+            .unwrap();
         assert_eq!(r.info().color_type, png::ColorType::Rgba);
         assert_eq!(r.info().bit_depth, png::BitDepth::Sixteen);
         let mut buf = vec![0; r.output_buffer_size().unwrap()];
@@ -234,8 +289,18 @@ pub(crate) mod tests {
         assert!(!is_ours(&big));
         assert!(!fits(&big));
         // An RNM output can be 8192 on a side, and Save must know its own file again.
-        assert!(is_ours(&encode_gray16(8192, 1, &vec![0.5; 8192], &sample(MapKind::HeightData))));
-        assert!(fits(&encode_gray16(2, 2, &[0.5; 4], &sample(MapKind::HeightData))));
+        assert!(is_ours(&encode_gray16(
+            8192,
+            1,
+            &vec![0.5; 8192],
+            &sample(MapKind::HeightData)
+        )));
+        assert!(fits(&encode_gray16(
+            2,
+            2,
+            &[0.5; 4],
+            &sample(MapKind::HeightData)
+        )));
     }
 
     #[test]
@@ -249,5 +314,47 @@ pub(crate) mod tests {
         assert!(read(&stripped).is_none());
         assert!(!is_ours(&stripped));
         assert!(!is_ours(b"not a png"));
+    }
+
+    #[test]
+    fn post_idat_marker_and_cubemap_strips_and_gray16_hash() {
+        let px = vec![0.25f32; 4 * 4];
+        let png = encode_gray16(4, 4, &px, &sample(MapKind::HeightData));
+        assert_eq!(gray16_sha256(&px), read(&png).unwrap().pixels_sha256);
+
+        // Move iTXt chunk behind IDAT and ensure `is_ours` still recognises it.
+        let mut r = png::Decoder::new(Cursor::new(&png)).read_info().unwrap();
+        let mut buf = vec![0; r.output_buffer_size().unwrap()];
+        let info = r.next_frame(&mut buf).unwrap();
+        buf.truncate(info.buffer_size());
+        let marker_json = r.info().utf8_text[0].get_text().unwrap();
+        let mut after_idat = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut after_idat, 4, 4);
+            e.set_color(png::ColorType::Grayscale);
+            e.set_depth(png::BitDepth::Sixteen);
+            let mut w = e.write_header().unwrap();
+            w.write_image_data(&buf).unwrap();
+            let itxt = png::text_metadata::ITXtChunk::new(KEYWORD, marker_json);
+            w.write_text_chunk(&itxt).unwrap();
+        }
+        assert!(read(&after_idat).is_some());
+        assert!(is_ours(&after_idat));
+
+        // 2048-side cubemap strip (12288x2048) fits header check; 384x64 strip passes full is_ours.
+        let strip_small = encode_gray16(384, 64, &vec![0.5; 384 * 64], &sample(MapKind::Cube));
+        assert!(fits(&strip_small));
+        assert!(is_ours(&strip_small));
+
+        let mut header_2048 = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut header_2048, 12288, 2048);
+            e.set_color(png::ColorType::Grayscale);
+            e.set_depth(png::BitDepth::Sixteen);
+            let mut w = e.write_header().unwrap();
+            w.write_chunk(png::chunk::IDAT, &[]).unwrap();
+            w.write_chunk(png::chunk::IEND, &[]).unwrap();
+        }
+        assert!(fits(&header_2048));
     }
 }

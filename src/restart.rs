@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 pub const FLAG: &str = "--after-device-loss";
 
 static LOST: AtomicBool = AtomicBool::new(false);
+static RESTARTING: AtomicBool = AtomicBool::new(false);
 static REASON: Mutex<String> = Mutex::new(String::new());
 static STARTED: OnceLock<Instant> = OnceLock::new();
 
@@ -20,12 +21,15 @@ pub fn mark_started() {
 }
 
 pub fn is_restart() -> bool {
-    std::env::args().any(|a| a == FLAG)
+    std::env::args_os().any(|a| a == FLAG)
 }
 
 /// wgpu reports a lost device to no one unless asked.
 pub fn watch(rs: &RenderState) {
     rs.device.set_device_lost_callback(|reason, message| {
+        if reason == eframe::wgpu::DeviceLostReason::Destroyed {
+            return;
+        }
         if let Ok(mut r) = REASON.lock() {
             *r = format!("{reason:?}: {message}");
         }
@@ -64,18 +68,30 @@ pub fn restart_on_lost_panic(args: Vec<OsString>) {
 /// Blocks until the box is closed, so no test may reach it.
 pub fn fatal(text: &str) {
     eprintln!("{text}");
-    rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("Texalith").set_description(text).show();
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Texalith")
+        .set_description(text)
+        .show();
 }
 
 /// shortcut: a save running at this moment is cut off (each file is whole, a set of maps may be half new); wait for
 /// `save::wait` here if that is ever seen. It must not wait without a limit: this also runs inside a panic.
 pub fn restart_and_exit(args: &[OsString]) -> ! {
+    if RESTARTING.swap(true, Ordering::SeqCst) {
+        loop {
+            std::thread::park();
+        }
+    }
     eprintln!("Texalith: graphics device lost ({})", reason());
     let uptime = STARTED.get().map(Instant::elapsed).unwrap_or_default();
     if should_restart(is_restart(), uptime) {
-        let spawned = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(args).arg(FLAG).spawn());
+        let spawned = std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).args(args).arg(FLAG).spawn());
         if let Err(e) = spawned {
-            fatal(&format!("Texalith lost the graphics device and could not start itself again: {e}"));
+            fatal(&format!(
+                "Texalith lost the graphics device and could not start itself again: {e}"
+            ));
             std::process::exit(1);
         }
         std::process::exit(0);

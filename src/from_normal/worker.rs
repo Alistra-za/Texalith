@@ -3,17 +3,17 @@
 //! an output's own slider never re-solves. Drafts above `DRAFT_SIZE` have a cache of their own.
 use super::input::Kind;
 use super::maps::{
-    ao, cavity, curvature, darken, height_data, match_depth, normal_from_height, parallax, AoSettings, CurvatureOpts,
-    Gray, ParallaxOpts, ParallaxReport,
+    ao, cavity, curvature, darken, height_data, match_depth, normal_from_height, parallax,
+    AoSettings, CurvatureOpts, Gray, ParallaxOpts, ParallaxReport,
 };
 use super::master::{build, BuildError, Green, Master, MasterOpts, MasterReport};
 use super::settings::{Settings, Ticks};
 use super::sizes;
 use crate::resample::resample;
-use engine::image::Rgba32F;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
+use texcore::image::Rgba32F;
 
 /// The longest side a draft builds at, while a slider that rebuilds the master is dragged.
 pub const DRAFT_SIZE: u32 = 1024;
@@ -41,16 +41,16 @@ pub struct Outputs {
     pub report: MasterReport,
     pub match_depth: f32,
     /// Height data and its span in texels; always made, since Parallax and the markers need it.
-    pub height: (Gray, f64),
-    pub parallax: Option<(Gray, ParallaxReport)>,
-    pub normal: Option<Vec<[f32; 4]>>,
+    pub height: (Arc<Gray>, f64),
+    pub parallax: Option<(Arc<Gray>, ParallaxReport)>,
+    pub normal: Option<Arc<Vec<[f32; 4]>>>,
     /// The normal the 3D preview binds, DirectX green: the source's, or one from the height.
-    pub preview_normal: Vec<[f32; 4]>,
-    pub ao: Option<Gray>,
-    pub cavity: Option<Gray>,
-    pub curvature: Option<Gray>,
+    pub preview_normal: Arc<Vec<[f32; 4]>>,
+    pub ao: Option<Arc<Gray>>,
+    pub cavity: Option<Arc<Gray>>,
+    pub curvature: Option<Arc<Gray>>,
     /// Height data at Flatten 0, the job's value and 1, at most `COMPARE_SIZE` on the longer side.
-    pub compare: Option<[Gray; 3]>,
+    pub compare: Option<Arc<[Gray; 3]>>,
     /// The 3D preview's maps, packed on the generation thread; `None` from `compute` alone.
     pub preview: Option<Arc<crate::preview_maps::Maps>>,
 }
@@ -61,21 +61,42 @@ pub enum Reply {
 }
 
 type Slot<K, V> = Option<(K, V)>;
+type PreviewNormalSlot = Option<(Arc<Vec<[f32; 4]>>, Arc<Vec<u8>>)>;
 
 /// One master and the outputs made from it. `gen` names the master; every output key starts with it.
 #[derive(Default)]
 struct Kept {
     master: Slot<(Kind, MasterOpts), Arc<Master>>,
     gen: u64,
-    height: Slot<u64, (Gray, f64)>,
+    height: Slot<u64, (Arc<Gray>, f64)>,
     match_depth: Slot<u64, f32>,
-    preview_normal: Slot<u64, Vec<[f32; 4]>>,
-    parallax: Slot<(u64, ParallaxOpts), (Gray, ParallaxReport)>,
-    normal: Slot<(u64, Green), Vec<[f32; 4]>>,
+    preview_normal: Slot<u64, Arc<Vec<[f32; 4]>>>,
+    parallax: Slot<(u64, ParallaxOpts), (Arc<Gray>, ParallaxReport)>,
+    normal: Slot<(u64, Green), Arc<Vec<[f32; 4]>>>,
     /// AO at strength 1, by reach and surface depth: the strength is a power applied to it per job.
-    ao: Slot<(u64, u32, u32), Gray>,
-    cavity: Slot<(u64, u32, u32), Gray>,
-    curvature: Slot<(u64, CurvatureOpts), Gray>,
+    ao: Slot<(u64, u32, u32), Arc<Gray>>,
+    cavity: Slot<(u64, u32, u32), Arc<Gray>>,
+    curvature: Slot<(u64, CurvatureOpts), Arc<Gray>>,
+    /// Cached per-slot preview DDS bytes, keyed by held source `Arc` (never raw pointer).
+    preview_n: PreviewNormalSlot,
+    preview_p: Option<(Arc<Gray>, Arc<Vec<u8>>)>,
+    preview_r: Option<(Arc<Gray>, Arc<Vec<u8>>)>,
+}
+
+impl Kept {
+    fn clear_outputs(&mut self) {
+        self.height = None;
+        self.match_depth = None;
+        self.preview_normal = None;
+        self.parallax = None;
+        self.normal = None;
+        self.ao = None;
+        self.cavity = None;
+        self.curvature = None;
+        self.preview_n = None;
+        self.preview_p = None;
+        self.preview_r = None;
+    }
 }
 
 /// What the worker keeps between jobs: the full-size maps, and those of a draft that ran below the chosen size, so
@@ -88,11 +109,15 @@ pub struct Cache {
     img_gen: u64,
     full: Kept,
     draft: Kept,
-    compare: Slot<(u64, Kind, MasterOpts), [Gray; 3]>,
+    compare: Slot<(u64, Kind, MasterOpts), Arc<[Gray; 3]>>,
 }
 
 /// The cached value under `key`, or `f`'s, stored. `None` from `f` (cancelled) is passed on and not stored.
-fn cached<K: PartialEq, V: Clone>(slot: &mut Slot<K, V>, key: K, f: impl FnOnce() -> Option<V>) -> Option<V> {
+fn cached<K: PartialEq, V: Clone>(
+    slot: &mut Slot<K, V>,
+    key: K,
+    f: impl FnOnce() -> Option<V>,
+) -> Option<V> {
     if let Some((k, v)) = slot {
         if *k == key {
             return Some(v.clone());
@@ -111,7 +136,11 @@ pub fn compute(cache: &mut Cache, job: &Job) -> Result<Option<Outputs>, String> 
     if !cache.img.as_ref().is_some_and(|i| Arc::ptr_eq(i, &job.img)) {
         cache.img = Some(job.img.clone());
         cache.img_gen += 1;
-        (cache.full.master, cache.draft.master) = (None, None);
+        cache.full.master = None;
+        cache.full.clear_outputs();
+        cache.draft.master = None;
+        cache.draft.clear_outputs();
+        cache.compare = None;
     }
     let mut mo = s.master.clone();
     let small = job.draft && mo.size > DRAFT_SIZE;
@@ -120,8 +149,13 @@ pub fn compute(cache: &mut Cache, job: &Job) -> Result<Option<Outputs>, String> 
     }
     let kind = Settings::job_kind(&job.kind);
     let key = (kind.clone(), mo.clone());
-    let kept = if small { &mut cache.draft } else { &mut cache.full };
+    let kept = if small {
+        &mut cache.draft
+    } else {
+        &mut cache.full
+    };
     if !matches!(&kept.master, Some((k, _)) if *k == key) {
+        kept.clear_outputs();
         let m = match build(&job.img, &kind, &mo, cancel) {
             Ok(m) => m,
             Err(BuildError::Cancelled) => return Ok(None),
@@ -134,14 +168,34 @@ pub fn compute(cache: &mut Cache, job: &Job) -> Result<Option<Outputs>, String> 
     let m = kept.master.as_ref().expect("built above").1.clone();
     let gen = kept.gen;
 
-    let height = cached(&mut kept.height, gen, || Some(height_data(&m))).expect("never cancelled");
-    let match_depth = cached(&mut kept.match_depth, gen, || Some(match_depth(&m))).expect("never cancelled");
-    let preview_normal = cached(&mut kept.preview_normal, gen, || Some(preview_normal(&job.img, &m)))
-        .expect("never cancelled");
+    let height = cached(&mut kept.height, gen, || {
+        let (g, span) = height_data(&m);
+        Some((Arc::new(g), span))
+    })
+    .expect("never cancelled");
+    let match_depth =
+        cached(&mut kept.match_depth, gen, || Some(match_depth(&m))).expect("never cancelled");
+    let preview_normal = cached(&mut kept.preview_normal, gen, || {
+        Some(Arc::new(preview_normal(&job.img, &m)))
+    })
+    .expect("never cancelled");
     let t: Ticks = s.ticks;
-    let parallax = t.parallax.then(|| cached(&mut kept.parallax, (gen, s.parallax.clone()), || Some(parallax(&m, &s.parallax))));
-    let normal = t.normal.then(|| cached(&mut kept.normal, (gen, s.normal_green), || Some(normal_from_height(&m, s.normal_green))));
-    let curvature = t.curvature.then(|| cached(&mut kept.curvature, (gen, s.curvature), || Some(curvature(&m, &s.curvature))));
+    let parallax = t.parallax.then(|| {
+        cached(&mut kept.parallax, (gen, s.parallax.clone()), || {
+            let (g, r) = parallax(&m, &s.parallax);
+            Some((Arc::new(g), r))
+        })
+    });
+    let normal = t.normal.then(|| {
+        cached(&mut kept.normal, (gen, s.normal_green), || {
+            Some(Arc::new(normal_from_height(&m, s.normal_green)))
+        })
+    });
+    let curvature = t.curvature.then(|| {
+        cached(&mut kept.curvature, (gen, s.curvature), || {
+            Some(Arc::new(curvature(&m, &s.curvature)))
+        })
+    });
     if cancelled() {
         return Ok(None);
     }
@@ -149,29 +203,47 @@ pub fn compute(cache: &mut Cache, job: &Job) -> Result<Option<Outputs>, String> 
     let ao_runs = &mut cache.ao_runs;
     let depth = s.ao.surface_depth;
     let ao = match t.ao {
-        true => match cached(&mut kept.ao, (gen, s.ao.reach.to_bits(), depth.to_bits()), || {
-            *ao_runs += 1;
-            ao(&m, &AoSettings { darkness: 1.0, ..s.ao }, long, &job.progress, cancel)
-        }) {
+        true => match cached(
+            &mut kept.ao,
+            (gen, s.ao.reach.to_bits(), depth.to_bits()),
+            || {
+                *ao_runs += 1;
+                ao(
+                    &m,
+                    &AoSettings {
+                        darkness: 1.0,
+                        ..s.ao
+                    },
+                    long,
+                    &job.progress,
+                    cancel,
+                )
+                .map(Arc::new)
+            },
+        ) {
             None => return Ok(None),
-            Some(v) => Some(Some(darken(v, s.ao.darkness))),
+            Some(v) => Some(Some(darken(&v, s.ao.darkness))),
         },
         false => None,
     };
     let crevice = s.crevice_at(m.width);
     let cavity = match t.cavity {
-        true => match cached(&mut kept.cavity, (gen, crevice.to_bits(), depth.to_bits()), || {
-            cavity(&m, crevice, depth, &job.progress, cancel)
-        }) {
+        true => match cached(
+            &mut kept.cavity,
+            (gen, crevice.to_bits(), depth.to_bits()),
+            || cavity(&m, crevice, depth, &job.progress, cancel).map(Arc::new),
+        ) {
             None => return Ok(None),
             v => Some(v),
         },
         false => None,
     };
     let compare = match job.compare {
-        true => match cached(&mut cache.compare, (cache.img_gen, kind.clone(), mo.clone()), || {
-            compare(&job.img, &kind, &mo, cancel)
-        }) {
+        true => match cached(
+            &mut cache.compare,
+            (cache.img_gen, kind.clone(), mo.clone()),
+            || compare(&job.img, &kind, &mo, cancel).map(Arc::new),
+        ) {
             None => return Ok(None),
             v => Some(v),
         },
@@ -206,7 +278,13 @@ fn preview_normal(img: &Rgba32F, m: &Master) -> Vec<[f32; 4]> {
     resample(img, (m.width, m.height))
         .px
         .iter()
-        .map(|p| if flip { [p[0], 1.0 - p[1], p[2], p[3]] } else { *p })
+        .map(|p| {
+            if flip {
+                [p[0], 1.0 - p[1], p[2], p[3]]
+            } else {
+                *p
+            }
+        })
         .collect()
 }
 
@@ -214,10 +292,64 @@ fn preview_normal(img: &Rgba32F, m: &Master) -> Vec<[f32; 4]> {
 fn compare(img: &Rgba32F, kind: &Kind, mo: &MasterOpts, cancel: &AtomicBool) -> Option<[Gray; 3]> {
     let largest = sizes((img.width, img.height)).last().copied().unwrap_or(1);
     let one = |flatten: f32| {
-        let o = MasterOpts { size: COMPARE_SIZE.min(largest), flatten, ..mo.clone() };
+        let o = MasterOpts {
+            size: COMPARE_SIZE.min(largest),
+            flatten,
+            ..mo.clone()
+        };
         build(img, kind, &o, cancel).ok().map(|m| height_data(&m).0)
     };
     Some([one(0.0)?, one(mo.flatten)?, one(1.0)?])
+}
+
+/// Packs `o.preview` on the worker thread, reusing cached DDS buffers when source `Arc`s match.
+fn pack_preview(cache: &mut Cache, job: &Job, o: &mut Outputs) {
+    let small = job.draft && job.settings.master.size > DRAFT_SIZE;
+    let kept = if small {
+        &mut cache.draft
+    } else {
+        &mut cache.full
+    };
+    let mut maps = std::collections::HashMap::new();
+    let n_dds = match &kept.preview_n {
+        Some((src, dds)) if Arc::ptr_eq(src, &o.preview_normal) => Arc::clone(dds),
+        _ => {
+            let dds = Arc::new(crate::preview_maps::normal_dds_for(
+                o.size,
+                &o.preview_normal,
+            ));
+            kept.preview_n = Some((Arc::clone(&o.preview_normal), Arc::clone(&dds)));
+            dds
+        }
+    };
+    maps.insert("n", n_dds);
+    if let Some((g, _)) = &o.parallax {
+        let p_dds = match &kept.preview_p {
+            Some((src, dds)) if Arc::ptr_eq(src, g) => Arc::clone(dds),
+            _ => {
+                let dds = Arc::new(crate::preview_maps::gray_dds(g));
+                kept.preview_p = Some((Arc::clone(g), Arc::clone(&dds)));
+                dds
+            }
+        };
+        maps.insert("p", p_dds);
+    } else {
+        kept.preview_p = None;
+    }
+    if let Some(g) = &o.ao {
+        let r_dds = match &kept.preview_r {
+            Some((src, dds)) if Arc::ptr_eq(src, g) => Arc::clone(dds),
+            _ => {
+                let dds = Arc::new(crate::preview_maps::ao_dds_for(g));
+                kept.preview_r = Some((Arc::clone(g), Arc::clone(&dds)));
+                dds
+            }
+        };
+        maps.insert("r", r_dds);
+    } else {
+        kept.preview_r = None;
+    }
+    o.preview = Some(Arc::new(maps));
 }
 
 /// The generation thread. A cancelled job sends nothing; `repaint` runs after each reply.
@@ -233,14 +365,17 @@ pub fn spawn(repaint: impl Fn() + Send + 'static) -> (Sender<Job>, Receiver<Repl
                 let reply = match compute(&mut cache, &job) {
                     Ok(Some(mut o)) => {
                         // Packed here, so the UI thread does none of it when the reply lands.
-                        o.preview = Some(Arc::new(crate::preview_maps::maps_for(&o)));
+                        pack_preview(&mut cache, &job, &mut o);
                         if job.cancel.load(Ordering::Relaxed) {
                             continue;
                         }
                         Reply::Done(Box::new(o))
                     }
                     Ok(None) => continue,
-                    Err(message) => Reply::Failed { id: job.id, message },
+                    Err(message) => Reply::Failed {
+                        id: job.id,
+                        message,
+                    },
                 };
                 if reply_tx.send(reply).is_err() {
                     break;
@@ -320,7 +455,11 @@ mod tests {
         assert!(low < 0.99, "the test needs some shade: {low}");
         s.ao.darkness = 2.0;
         let b = run(&mut c, &normal_job(&img, s.clone())).ao.unwrap();
-        assert_eq!((c.master_builds, c.ao_runs), (1, 1), "the strength is a power on the kept AO");
+        assert_eq!(
+            (c.master_builds, c.ao_runs),
+            (1, 1),
+            "the strength is a power on the kept AO"
+        );
         // The same values as a pass made with that strength.
         let m = build(&img, &Kind::Normal, &s.master, &no()).unwrap();
         let want = ao(&m, &s.ao, 64, &AtomicU32::new(0), &no()).unwrap();
@@ -336,7 +475,14 @@ mod tests {
     fn a_draft_above_1024_keeps_the_full_master() {
         let img = Arc::new(bump_normal(2048));
         let mut s = base(2048);
-        s.ticks = Ticks { height: true, parallax: false, normal: false, ao: false, curvature: false, cavity: false };
+        s.ticks = Ticks {
+            height: true,
+            parallax: false,
+            normal: false,
+            ao: false,
+            curvature: false,
+            cavity: false,
+        };
         s.master.size = 2048;
         let mut c = Cache::default();
         run(&mut c, &normal_job(&img, s.clone()));
@@ -355,7 +501,14 @@ mod tests {
     fn a_draft_runs_at_1024_and_never_above_the_chosen_size() {
         let img = Arc::new(bump_normal(2048));
         let mut s = base(2048);
-        s.ticks = Ticks { height: true, parallax: false, normal: false, ao: false, curvature: false, cavity: false };
+        s.ticks = Ticks {
+            height: true,
+            parallax: false,
+            normal: false,
+            ao: false,
+            curvature: false,
+            cavity: false,
+        };
         s.master.size = 2048;
         let mut c = Cache::default();
         let mut j = normal_job(&img, s.clone());
@@ -372,7 +525,14 @@ mod tests {
     fn unticked_outputs_are_not_made_but_height_data_always_is() {
         let img = Arc::new(bump_normal(64));
         let mut s = base(64);
-        s.ticks = Ticks { height: false, parallax: false, normal: false, ao: false, curvature: false, cavity: false };
+        s.ticks = Ticks {
+            height: false,
+            parallax: false,
+            normal: false,
+            ao: false,
+            curvature: false,
+            cavity: false,
+        };
         let o = run(&mut Cache::default(), &normal_job(&img, s));
         assert_eq!(o.height.0.px.len(), 64 * 64);
         assert!(o.parallax.is_none() && o.normal.is_none() && o.ao.is_none());
@@ -404,14 +564,22 @@ mod tests {
         let ramp = Rgba32F {
             width: 64,
             height: 64,
-            px: (0..64 * 64).map(|i| { let v = (i % 64) as f32 / 63.0; [v, v, v, 1.0] }).collect(),
+            px: (0..64 * 64)
+                .map(|i| {
+                    let v = (i % 64) as f32 / 63.0;
+                    [v, v, v, 1.0]
+                })
+                .collect(),
         };
         let kind = Kind::Height { span_texels: None };
         let s = Settings::for_source(&kind, (64, 64));
         let img = Arc::new(ramp);
-        let o = run(&mut Cache::default(), &job(&img, kind.clone(), s.clone(), 1));
+        let o = run(
+            &mut Cache::default(),
+            &job(&img, kind.clone(), s.clone(), 1),
+        );
         let m = build(&img, &kind, &s.master, &no()).unwrap();
-        assert_eq!(o.preview_normal, normal_from_height(&m, Green::Directx));
+        assert_eq!(*o.preview_normal, normal_from_height(&m, Green::Directx));
     }
 
     #[test]
@@ -421,9 +589,20 @@ mod tests {
         s.ticks.ao = false;
         let mut j = normal_job(&img, s.clone());
         j.compare = true;
-        let three = run(&mut Cache::default(), &j).compare.expect("compare made");
+        let three = run(&mut Cache::default(), &j)
+            .compare
+            .expect("compare made");
         assert!(three.iter().all(|g| (g.width, g.height) == (128, 128)));
-        let mid = build(&img, &Kind::Normal, &MasterOpts { size: 128, ..s.master.clone() }, &no()).unwrap();
+        let mid = build(
+            &img,
+            &Kind::Normal,
+            &MasterOpts {
+                size: 128,
+                ..s.master.clone()
+            },
+            &no(),
+        )
+        .unwrap();
         assert_eq!(three[1], height_data(&mid).0);
     }
 
@@ -443,13 +622,54 @@ mod tests {
         loop {
             match rx.recv_timeout(Duration::from_secs(30)).expect("a reply") {
                 Reply::Done(o) if o.id == 5 => {
-                    assert!(o.preview.as_ref().is_some_and(|m| m.contains_key("n")), "the thread packs the preview's maps");
+                    assert!(
+                        o.preview.as_ref().is_some_and(|m| m.contains_key("n")),
+                        "the thread packs the preview's maps"
+                    );
                     break;
                 }
                 Reply::Done(_) => {}
                 Reply::Failed { message, .. } => panic!("{message}"),
             }
         }
-        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "nothing after the newest job");
+        assert!(
+            rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "nothing after the newest job"
+        );
+    }
+
+    #[test]
+    fn cache_reuses_arc_pointers_and_rebuilds_preview_dds_after_master_change() {
+        let img = Arc::new(bump_normal(64));
+        let mut c = Cache::default();
+        let mut j1 = normal_job(&img, base(64));
+        let mut o1 = compute(&mut c, &j1).unwrap().unwrap();
+        pack_preview(&mut c, &j1, &mut o1);
+
+        let mut s2 = base(64);
+        s2.parallax.depth = 0.5;
+        let j2 = normal_job(&img, s2);
+        let mut o2 = compute(&mut c, &j2).unwrap().unwrap();
+        pack_preview(&mut c, &j2, &mut o2);
+        assert!(Arc::ptr_eq(&o1.preview_normal, &o2.preview_normal));
+        assert!(Arc::ptr_eq(
+            o1.ao.as_ref().unwrap(),
+            o2.ao.as_ref().unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &o1.preview.as_ref().unwrap()["n"],
+            &o2.preview.as_ref().unwrap()["n"]
+        ));
+        assert!(Arc::ptr_eq(
+            &o1.preview.as_ref().unwrap()["r"],
+            &o2.preview.as_ref().unwrap()["r"]
+        ));
+
+        let mut s3 = base(64);
+        s3.master.flatten = 0.8;
+        j1.settings = s3;
+        let mut o3 = compute(&mut c, &j1).unwrap().unwrap();
+        pack_preview(&mut c, &j1, &mut o3);
+        assert!(!Arc::ptr_eq(&o1.height.0, &o3.height.0));
     }
 }
