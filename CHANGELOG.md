@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
 ### Roughness tab
 
@@ -19,13 +19,17 @@
 
 ### Command line
 
-- `texalith.exe` now includes a native CLI for scripts and agents (`material`, `rnm`, `cubemap`, `roughness`, `inspect`) with `--json`, `--dry-run`, `--overwrite`, `--no-backup`, `--layers-json`, and Tessalith `sdc`-compatible exit codes (`0`, `2`, `3`, `4`).
+- `texalith-cli.exe` (console binary) and `texalith.exe` now include a native CLI for scripts and agents (`material`, `rnm`, `cubemap`, `roughness`, `inspect`) with `--json`, `--dry-run`, `--overwrite`, `--no-backup`, `--layers-json`, and Tessalith `sdc`-compatible exit codes (`0`, `2`, `3`, `4`).
 
 ### Polish & performance
 
 - Drag-and-drop opening now works on **RNM** and **Cubemap** as well as **Material** and **Roughness**.
 - The **Preview** panel displays Texalith's version.
 - Roughness tab fixes: stale normal/mask loads from an old albedo are ignored, the misleading "no range" line for shape signals is hidden while a newly chosen normal prepares, switching Normal's green from **Guess** to its guessed value reuses the prepared set, drafts reuse the full-res packed albedo and normal when available, and stale error lines clear when a valid file opens (also in **RNM**).
+- Release executables (`texalith.exe` and `texalith-cli.exe`) are code-signed with Azure Artifact Signing.
+- Switching to **3D** on an empty **Cubemap** tab shows the plain 3D ball with working **Form**, **Reset view**, orbit, and zoom.
+- Parallax soft knee stays smooth all the way to 100 % **Depth** instead of hard-clamping outliers past ~94 %.
+- Single-pass PNG marker verification and reduced peak memory across `from_normal::open`, `master::build`, and `parallax` (no redundant foreign-file re-reads or extra full-height copies).
 - Hot-path allocation and I/O cleanup (`rust-hot-paths`): zero-alloc ASCII suffix matching, cached `free_name` lookups per tab, in-place `elsewhere` sync, `Arc`-shared preview DDS buffers, deferred Save/reset hover formatting, plus settled-frame allocation budget tests (`tests/alloc_frame.rs`).
 
 ## 0.1.1

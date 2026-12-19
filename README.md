@@ -7,7 +7,7 @@ Texalith makes the maps a Skyrim material is missing from the ones you have. It 
 ## Start
 
 1. Download `Texalith-<version>-win-x64.zip` from [Releases](https://github.com/Alistra-za/Texalith/releases) and unzip it anywhere. The 3D preview's shaders are built into `texalith.exe`.
-2. Run `texalith.exe`. The exe is not code-signed, so Windows SmartScreen may warn on first run: click **More info**, then **Run anyway**.
+2. Run `texalith.exe`. The exes are code-signed, though Windows SmartScreen may still warn on a new release until reputation builds: click **More info**, then **Run anyway**.
 3. Pick a tab: **Material**, **RNM**, **Cubemap** or **Roughness**.
 4. Open your file with the tab's open button, or drop a file on the window on any tab.
 5. Check the result in the preview, pick a folder under **Save to**, and save.
