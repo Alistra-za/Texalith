@@ -10,20 +10,91 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Shipped builds only: local release builds skip fat LTO for build time (Cargo.toml [profile.release]).
+  CARGO_PROFILE_RELEASE_LTO: fat
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
 
 jobs:
   package:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      # A tag whose RELEASE-NOTES.md is still a draft or another version's fails here, before the build.
+      - name: Release notes match the tag
+        if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-signtest')
+        shell: pwsh
+        run: ./tools/release-notes.ps1 -Version ('${{ github.ref_name }}'.TrimStart('v')) -Out "$env:RUNNER_TEMP/notes.md"
+      # Installs the channel, target and components pinned in rust-toolchain.toml.
       - name: Install toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      # Builds texalith.exe in release, then writes dist/Texalith-<version>-win-x64.zip and dist/SHA256SUMS.txt.
-      - name: Build and package
+      - name: Package manual branch build
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: tools/package-release.ps1
         shell: pwsh
-      # The zip is uploaded as a workflow artifact. Publishing a GitHub release from it is done by hand.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        with:
+          name: texalith-win-x64
+          path: |
+            dist/Texalith-*-win-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Build release executables
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: unsigned-executables
+          path: |
+            target/x86_64-pc-windows-msvc/release/texalith.exe
+            target/x86_64-pc-windows-msvc/release/texalith-cli.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    environment: release-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-executables
+          path: ${{ runner.temp }}/release-exes
+      - uses: azure/login@a64126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ secrets.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.SIGNING_PROFILE }}
+          files: |
+            ${{ runner.temp }}\release-exes\texalith.exe
+            ${{ runner.temp }}\release-exes\texalith-cli.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Verify signatures and package signed executables
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'release-exes'
+          foreach ($exe in 'texalith.exe', 'texalith-cli.exe') {
+            $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $dir $exe)
+            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) {
+              throw "$exe is missing a valid timestamped signature ($($signature.Status))"
+            }
+          }
+          ./tools/package-release.ps1 -NoBuild -TargetDir $dir
       - uses: actions/upload-artifact@v4
         with:
           name: texalith-win-x64
@@ -31,3 +102,98 @@ jobs:
             dist/Texalith-*-win-x64.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
+
+  # Every v* tag uploads the zip to Nexus as a new version of file 8640246 on skyrimspecialedition mod 198880
+  # (v3 mod id 7318624471264 = game 1704 << 32 | 198880), archives the old version, sets the mod version and posts
+  # RELEASE-NOTES.md as its changelog. The API key is the secret NEXUSMODS_API_KEY of the "nexus" deployment
+  # environment. A v* tag containing "-signtest" only builds, signs and verifies; it skips the release-notes check,
+  # Nexus and the GitHub release. The release-signing environment admits v* tags only.
+  nexus:
+    needs: sign
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-signtest')
+    runs-on: ubuntu-latest
+    environment:
+      name: nexus
+      url: https://www.nexusmods.com/skyrimspecialedition/mods/198880?tab=files
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            RELEASE-NOTES.md
+            tools/release-notes.ps1
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: texalith-win-x64
+          path: dist
+      - name: Version, zip and release notes
+        id: rel
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          $zip = Get-ChildItem dist -Filter "Texalith-$version-win-x64.zip" | Select-Object -First 1
+          if (-not $zip) { throw "dist/Texalith-$version-win-x64.zip is missing: the tag and the Cargo.toml version differ" }
+          # Fails unless RELEASE-NOTES.md is headed "## <version>".
+          # Nexus changelog entries render neither Markdown nor BBCode.
+          ./tools/release-notes.ps1 -Version $version -Out notes.md -Format plain
+          $notes = (Get-Content notes.md -Raw -Encoding utf8).Trim()
+          $eof = "EOF$([guid]::NewGuid().ToString('N'))"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "zip=$($zip.FullName)" >> $env:GITHUB_OUTPUT
+          "changelog<<$eof`n$notes`n$eof" >> $env:GITHUB_OUTPUT
+      - name: Upload to Nexus Mods
+        uses: Nexus-Mods/upload-action@98532f7670c27cbecc78fae03fa3e278147827e2
+        with:
+          api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+          file_id: 8640246
+          mod_id: 7318624471264
+          filename: ${{ steps.rel.outputs.zip }}
+          version: ${{ steps.rel.outputs.version }}
+          display_name: Texalith ${{ steps.rel.outputs.version }}
+          category: main
+          archive_existing_version: true
+          update_mod_version: true
+          changelog: ${{ steps.rel.outputs.changelog }}
+
+  # Every v* tag also puts the build on the GitHub release, with RELEASE-NOTES.md as its body and the zip and
+  # SHA256SUMS.txt attached. With no release for the tag yet it drafts one for review before publishing. A release
+  # already made for the tag keeps its title and state while its notes and attachments are replaced.
+  github:
+    needs: sign
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-signtest')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            RELEASE-NOTES.md
+            tools/release-notes.ps1
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: texalith-win-x64
+          path: dist
+      - name: Draft the GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $version = $tag.TrimStart('v')
+          $zip = "dist/Texalith-$version-win-x64.zip"
+          if (-not (Test-Path $zip)) { throw "$zip is missing: the tag and the Cargo.toml version differ" }
+          ./tools/release-notes.ps1 -Version $version -Out notes.md
+          $repo = '${{ github.repository }}'
+          gh release view $tag -R $repo *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $tag -R $repo --notes-file notes.md
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed ($LASTEXITCODE)" }
+            gh release upload $tag -R $repo --clobber $zip dist/SHA256SUMS.txt
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed ($LASTEXITCODE)" }
+            exit 0
+          }
+          gh release create $tag -R $repo --draft --verify-tag --title "Texalith $version" `
+            --notes-file notes.md $zip dist/SHA256SUMS.txt
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }

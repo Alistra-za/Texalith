@@ -68,5 +68,6 @@ Build folders fill the drive fast.
 - `docs/Guide.md`: user guide for all four tabs and the CLI (`texalith-cli.exe`).
 - `docs/RELEASE.md`: release checklist.
 - `CHANGELOG.md`: user-visible change history.
+- `RELEASE-NOTES.md` and `tools/release-notes.ps1`: release summary validated on `v*` tags and posted to Nexus Mods and the draft GitHub release (`tools/release-notes.tests.ps1` runs in CI).
 - `tools/package-release.ps1`: builds and packages the release zip and `SHA256SUMS.txt`.
 - `tools/make_icon.py`: regenerates icon files in `assets/` from `docs/assets/texalith-emblem.png`.

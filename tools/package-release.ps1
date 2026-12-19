@@ -1,9 +1,9 @@
 #Requires -Version 7
 # Builds (unless -NoBuild) and packages the release zip: dist/Texalith-<version>-win-x64.zip + SHA256SUMS.txt.
-# Run from anywhere. The zip holds texalith.exe and the named files only.
+# Run from anywhere. The zip holds texalith.exe, texalith-cli.exe and the named files only.
 #   tools\package-release.ps1                  build, stage, zip
 #   tools\package-release.ps1 -Suffix alpha.1  names it Texalith-0.1.0-alpha.1-win-x64.zip
-#   tools\package-release.ps1 -NoBuild -TargetDir <dir holding texalith.exe>
+#   tools\package-release.ps1 -NoBuild -TargetDir <dir holding texalith.exe and texalith-cli.exe>
 param(
     [switch]$NoBuild,
     [switch]$AllowDirty,
@@ -22,7 +22,7 @@ if (-not $m.Success) { throw 'no version in Cargo.toml' }
 $version = $m.Groups[1].Value
 if ($Suffix) { $version = "$version-$Suffix" }
 # A tag build must carry the tag's version: otherwise tag v0.1.1 ships a zip named 0.1.0.
-if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -notlike '*-signtest*' -and $env:GITHUB_REF_NAME -ne "v$version") {
     throw "tag $($env:GITHUB_REF_NAME) does not match Cargo.toml version $version (expected tag v$version)"
 }
 

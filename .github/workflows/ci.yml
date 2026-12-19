@@ -16,6 +16,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - run: tools/release-notes.tests.ps1
+        shell: pwsh
       # Installs the channel, target and components pinned in rust-toolchain.toml.
       - name: Install toolchain
         run: rustup toolchain install
