@@ -150,22 +150,64 @@ pub const MAX_CUBE_SIDE: u32 = 2048;
 
 /// The PNG's header says it fits Texalith's largest output (`MAX_SIDE` or a 6:1 cubemap strip up to `MAX_CUBE_SIDE`).
 /// Reads the header only, so a huge file is never decoded.
+fn header_fits(info: &png::Info<'_>) -> bool {
+    let (w, h) = (info.width, info.height);
+    (w <= MAX_SIDE && h <= MAX_SIDE) || (h <= MAX_CUBE_SIDE && w == h.saturating_mul(6))
+}
+
 pub fn fits(png: &[u8]) -> bool {
     png::Decoder::new(Cursor::new(png))
         .read_info()
-        .is_ok_and(|r| {
-            let info = r.info();
-            let (w, h) = (info.width, info.height);
-            (w <= MAX_SIDE && h <= MAX_SIDE) || (h <= MAX_CUBE_SIDE && w == h.saturating_mul(6))
-        })
+        .is_ok_and(|r| header_fits(r.info()))
+}
+
+/// Reads the marker and verifies `pixels_sha256` in a single pass. Never decodes huge PNGs or PNGs without a
+/// `tool == KEYWORD` marker.
+pub fn inspect(png: &[u8]) -> (Option<Marker>, bool) {
+    let Ok(mut r) = png::Decoder::new(Cursor::new(png)).read_info() else {
+        return (None, false);
+    };
+    if !header_fits(r.info()) {
+        return (marker_in(r.info()), false);
+    }
+    let pre = marker_in(r.info());
+    if let Some(m) = pre {
+        if m.tool != KEYWORD {
+            return (Some(m), false);
+        }
+        let Some(size) = r.output_buffer_size() else {
+            return (Some(m), false);
+        };
+        let mut buf = vec![0; size];
+        let Ok(info) = r.next_frame(&mut buf) else {
+            return (Some(m), false);
+        };
+        buf.truncate(info.buffer_size());
+        if r.finish().is_err() {
+            return (Some(m), false);
+        }
+        let ours = m.pixels_sha256 == sha256_hex(&buf);
+        return (Some(m), ours);
+    }
+    if r.finish().is_err() {
+        return (None, false);
+    }
+    let Some(m) = marker_in(r.info()) else {
+        return (None, false);
+    };
+    if m.tool != KEYWORD {
+        return (Some(m), false);
+    }
+    let ours = decode(png).is_some_and(|(dm, px)| {
+        dm.is_some_and(|dm| dm.tool == KEYWORD && dm.pixels_sha256 == sha256_hex(&px))
+    });
+    (Some(m), ours)
 }
 
 /// A marker exists and its pixel hash matches the decoded pixels. Checks header size and marker presence before
 /// decoding so huge foreign PNGs are never decompressed.
 pub fn is_ours(png: &[u8]) -> bool {
-    fits(png)
-        && read(png).is_some_and(|m| m.tool == KEYWORD)
-        && matches!(decode(png), Some((Some(m), px)) if m.tool == KEYWORD && m.pixels_sha256 == sha256_hex(&px))
+    inspect(png).1
 }
 
 #[cfg(test)]
@@ -356,5 +398,64 @@ pub(crate) mod tests {
             w.write_chunk(png::chunk::IEND, &[]).unwrap();
         }
         assert!(fits(&header_2048));
+    }
+
+    #[test]
+    fn inspect_checks_marker_tool_modifications_and_size_in_one_pass() {
+        let px = vec![0.4f32; 4 * 4];
+        let png = encode_gray16(4, 4, &px, &sample(MapKind::Ao));
+        let (m, ours) = inspect(&png);
+        assert!(m.is_some() && ours);
+
+        // Modified pixels with valid marker.
+        let orig_m = read(&png).unwrap();
+        let mut modified = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut modified, 4, 4);
+            e.set_color(png::ColorType::Grayscale);
+            e.set_depth(png::BitDepth::Sixteen);
+            let itxt = png::text_metadata::ITXtChunk::new(
+                KEYWORD,
+                serde_json::to_string(&orig_m).unwrap(),
+            );
+            let mut w = e.write_header().unwrap();
+            w.write_text_chunk(&itxt).unwrap();
+            w.write_image_data(&[1u8; 32]).unwrap();
+        }
+        let (m, ours) = inspect(&modified);
+        assert!(m.is_some() && !ours);
+
+        // Wrong tool field (encoded directly because encode_gray16 forces tool = KEYWORD).
+        let mut wrong_tool = sample(MapKind::Ao);
+        wrong_tool.tool = "OtherTool".into();
+        wrong_tool.pixels_sha256 = gray16_sha256(&px);
+        let mut wrong_png = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut wrong_png, 4, 4);
+            e.set_color(png::ColorType::Grayscale);
+            e.set_depth(png::BitDepth::Sixteen);
+            let itxt = png::text_metadata::ITXtChunk::new(
+                KEYWORD,
+                serde_json::to_string(&wrong_tool).unwrap(),
+            );
+            let mut w = e.write_header().unwrap();
+            w.write_text_chunk(&itxt).unwrap();
+            w.write_image_data(&[0u8; 32]).unwrap();
+        }
+        let (m, ours) = inspect(&wrong_png);
+        assert_eq!(m.unwrap().tool, "OtherTool");
+        assert!(!ours);
+
+        // Oversized header never decodes.
+        let mut huge = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut huge, MAX_SIDE + 1, 1);
+            e.set_color(png::ColorType::Grayscale);
+            e.set_depth(png::BitDepth::Sixteen);
+            let mut w = e.write_header().unwrap();
+            w.write_chunk(png::chunk::IDAT, &[]).unwrap();
+            w.write_chunk(png::chunk::IEND, &[]).unwrap();
+        }
+        assert!(!inspect(&huge).1);
     }
 }

@@ -24,23 +24,24 @@ pub fn run(a: InspectArgs) -> Result<i32, CliError> {
     for path in &a.files {
         let (width, height) = texcore::load::image_size(path)
             .map_err(|e| CliError::Usage(format!("Could not read {}: {e}", path.display())))?;
-        let is_png = {
+        let (m, ours) = {
             use std::io::Read as _;
-            let mut sig = [0u8; 8];
-            std::fs::File::open(path)
-                .map_err(|e| CliError::Usage(format!("Could not read {}: {e}", path.display())))?
-                .read_exact(&mut sig)
-                .is_ok()
-                && sig == *b"\x89PNG\r\n\x1a\n"
-        };
-        let (m, ours) = if is_png {
-            let bytes = std::fs::read(path)
+            let mut file = std::fs::File::open(path)
                 .map_err(|e| CliError::Usage(format!("Could not read {}: {e}", path.display())))?;
-            let m = marker::read(&bytes);
-            let ours = m.is_some() && marker::is_ours(&bytes);
-            (m, ours)
-        } else {
-            (None, false)
+            let mut sig = [0u8; 8];
+            let n = file
+                .read(&mut sig)
+                .map_err(|e| CliError::Usage(format!("Could not read {}: {e}", path.display())))?;
+            if n == 8 && sig == *b"\x89PNG\r\n\x1a\n" {
+                let mut bytes = Vec::with_capacity(64);
+                bytes.extend_from_slice(&sig);
+                file.read_to_end(&mut bytes).map_err(|e| {
+                    CliError::Usage(format!("Could not read {}: {e}", path.display()))
+                })?;
+                marker::inspect(&bytes)
+            } else {
+                (None, false)
+            }
         };
         files.push(FileInfo {
             path: path.to_string_lossy().into_owned(),

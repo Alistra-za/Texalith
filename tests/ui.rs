@@ -765,6 +765,30 @@ fn the_cubemap_centre_says_what_to_do_when_empty() {
 }
 
 #[test]
+fn the_empty_cubemap_tab_shows_a_ball_in_3d() {
+    let (mut h, rig) = rig((1280.0, 800.0));
+    h.run_steps(2);
+    tab_button(&mut h, "Cubemap");
+    h.get_by_label("Open a source to see its faces here.");
+    rig.cmds.try_iter().for_each(drop);
+    h.get_by_role_and_label(Role::Button, "3D").click();
+    h.run_steps(2);
+    h.get_by_label(FRAME_LABEL);
+    h.get_by_role_and_label(Role::ComboBox, "Form");
+    h.get_by_role_and_label(Role::Button, "Reset view");
+    assert!(h
+        .query_by_label("Open a source to see its faces here.")
+        .is_none());
+    assert!(h
+        .query_by_label("Vanilla environment map, not True PBR")
+        .is_none());
+    assert_eq!(pushes(&rig.cmds).0, [HashSet::new()]);
+    h.get_by_role_and_label(Role::Button, "2D").click();
+    h.run_steps(2);
+    h.get_by_label("Open a source to see its faces here.");
+}
+
+#[test]
 fn the_cubemap_centre_asks_for_a_type_when_none_is_picked() {
     let (mut h, _rig) = rig((1280.0, 800.0));
     h.run_steps(2);

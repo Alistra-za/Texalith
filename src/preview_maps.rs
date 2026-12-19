@@ -28,8 +28,8 @@ pub fn dds_rgba8(w: u32, h: u32, base: &[[u8; 4]], srgb: bool) -> Vec<u8> {
         tw = (tw / 2).max(1);
         th = (th / 2).max(1);
     }
-    let mut b = vec![0u8; 148];
-    b.reserve(total_texels * 4);
+    let mut b = Vec::with_capacity(148 + total_texels * 4);
+    b.resize(148, 0);
     let mut put = |at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
     put(0, u32::from_le_bytes(*b"DDS "));
     put(4, 124);

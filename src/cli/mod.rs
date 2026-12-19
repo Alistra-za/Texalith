@@ -21,8 +21,7 @@ mod material;
 mod rnm;
 mod roughness;
 
-use crate::export::{self, Planned, Unasked, Verdict};
-use crate::marker;
+use crate::export::{self, Planned, Verdict};
 use args::{Cli, Command, WriteArgs};
 use clap::Parser;
 use serde::Serialize;
@@ -116,13 +115,10 @@ pub struct KeptFile {
     pub reason: String,
 }
 
-fn verdict_reason(p: &Planned, v: &Verdict) -> String {
+fn verdict_reason(v: &Verdict, texalith_changed: bool) -> String {
     match v {
         Verdict::Foreign => {
-            let changed = std::fs::read(&p.path)
-                .ok()
-                .is_some_and(|b| marker::fits(&b) && marker::read(&b).is_some());
-            if changed {
+            if texalith_changed {
                 "made by Texalith, then changed".into()
             } else {
                 "not made by Texalith, or its marker was removed".into()
@@ -148,7 +144,7 @@ pub fn write_outputs(
 
     if w.dry_run {
         for p in plan {
-            let v = export::check(p, sources);
+            let (v, texalith_changed) = export::check_detail(p, sources);
             match v {
                 Verdict::New | Verdict::Ours => {
                     outcome.written.push(p.path.to_string_lossy().into_owned())
@@ -163,7 +159,7 @@ pub fn write_outputs(
                     outcome.refused = true;
                     outcome.kept.push(KeptFile {
                         path: p.path.to_string_lossy().into_owned(),
-                        reason: verdict_reason(p, other),
+                        reason: verdict_reason(other, texalith_changed),
                     });
                 }
             }
@@ -182,12 +178,10 @@ pub fn write_outputs(
         if !report.kept.is_empty() {
             outcome.refused = true;
             for (path, v) in report.kept {
-                if let Some(p) = plan.iter().find(|p| p.path == path) {
-                    outcome.kept.push(KeptFile {
-                        path: path.to_string_lossy().into_owned(),
-                        reason: verdict_reason(p, &v),
-                    });
-                }
+                outcome.kept.push(KeptFile {
+                    path: path.to_string_lossy().into_owned(),
+                    reason: verdict_reason(&v, false),
+                });
             }
             return Ok(outcome);
         }
@@ -204,8 +198,8 @@ pub fn write_outputs(
         return Ok(outcome);
     }
 
-    match export::write_or_ask(plan.iter(), sources).map_err(CliError::Usage)? {
-        Unasked::Written(written) => {
+    match export::write_or_ask_detail(plan.iter(), sources).map_err(CliError::Usage)? {
+        export::UnaskedDetail::Written(written) => {
             let written_set: std::collections::HashSet<&std::path::Path> =
                 written.iter().map(PathBuf::as_path).collect();
             for p in plan {
@@ -218,13 +212,13 @@ pub fn write_outputs(
                 }
             }
         }
-        Unasked::Ask(verdicts) => {
+        export::UnaskedDetail::Ask(verdicts) => {
             outcome.refused = true;
-            for (p, v) in plan.iter().zip(&verdicts) {
+            for (p, (v, texalith_changed)) in plan.iter().zip(&verdicts) {
                 if v.asks() {
                     outcome.kept.push(KeptFile {
                         path: p.path.to_string_lossy().into_owned(),
-                        reason: verdict_reason(p, v),
+                        reason: verdict_reason(v, *texalith_changed),
                     });
                 }
             }

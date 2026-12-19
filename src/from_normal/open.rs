@@ -29,13 +29,23 @@ pub(crate) fn finite(img: &mut Rgba32F) {
     }
 }
 
-/// `path` read once, decoded, classified and hashed. A parallax map is refused; the `Err` text is shown as is.
+/// `path` checked against `MAX_SIDE`, read, decoded, classified and hashed. A parallax map is refused; the `Err`
+/// text is shown as is.
 pub fn open(path: &Path) -> Result<Opened, String> {
+    let (w, h) = texcore::load::image_size(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if w > marker::MAX_SIDE || h > marker::MAX_SIDE {
+        return Err(format!(
+            "{} is {w}×{h}; Texalith supports up to {} on a side.",
+            path.display(),
+            marker::MAX_SIDE
+        ));
+    }
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let is_png = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    let is_png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
     let marker = if is_png { marker::read(&bytes) } else { None };
+    let sha256 = format!("{:x}", Sha256::digest(&bytes));
+    // Drop raw file bytes before decoding so both do not sit in memory together on 8192 sources.
+    drop(bytes);
     let (mut img, _) = texcore::load::load_image(path).map_err(|e| e.to_string())?;
     finite(&mut img);
     let kind = classify(&img, path, marker.as_ref());
@@ -44,7 +54,7 @@ pub fn open(path: &Path) -> Result<Opened, String> {
     }
     let source = Source {
         path: path.to_path_buf(),
-        sha256: format!("{:x}", Sha256::digest(&bytes)),
+        sha256,
     };
     let sizes = sizes((img.width, img.height));
     Ok(Opened {

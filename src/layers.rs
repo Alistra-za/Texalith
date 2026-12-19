@@ -177,8 +177,9 @@ impl Reorder {
             .intersect(ui.clip_rect());
         // With no pointer position (it left the window on this frame) the place from the frame before stands.
         if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
-            let centres: Vec<f32> = blocks.iter().map(|b| b.center().y).collect();
-            self.drop_at = area.contains(p).then(|| drop_slot(&centres, p.y));
+            self.drop_at = area
+                .contains(p)
+                .then(|| blocks.iter().filter(|b| b.center().y < p.y).count());
         }
         if ui.input(|i| i.pointer.primary_released()) {
             // egui drops the payload at the end of this frame.

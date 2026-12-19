@@ -1,6 +1,6 @@
 //! The overwrite check and the all-or-nothing write of a set of outputs. The rollback follows Tessalith's
 //! `write_all` (`crates/gui/src/model/from_normal.rs` at 36384560, GPL-3.0).
-use crate::marker::is_ours;
+use crate::marker;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -62,30 +62,79 @@ impl Verdict {
     }
 }
 
-/// The verdict, and the bytes of a file that may be replaced. `sources` are the files open in Texalith.
-fn inspect(p: &Planned, sources: &[PathBuf]) -> (Verdict, Option<Vec<u8>>) {
+struct Inspected {
+    verdict: Verdict,
+    old: Option<Vec<u8>>,
+    /// True when `verdict` is `Foreign` and the existing PNG still carries a `tool == "Texalith"` marker.
+    texalith_changed: bool,
+}
+
+/// The verdict, existing bytes (when replaceable), and changed-Texalith flag. `sources` are the files open in
+/// Texalith.
+fn inspect(p: &Planned, sources: &[PathBuf]) -> Inspected {
     // Canonical paths, so another spelling (case on Windows, `..`) of an open file still matches.
     if let Ok(a) = fs::canonicalize(&p.path) {
         if sources
             .iter()
             .any(|s| fs::canonicalize(s).is_ok_and(|b| a == b))
         {
-            return (Verdict::Source, None);
+            return Inspected {
+                verdict: Verdict::Source,
+                old: None,
+                texalith_changed: false,
+            };
         }
     }
-    // One read: the same bytes give the verdict and are what a failed write puts back.
+    // One read: the same bytes give the verdict, the Foreign reason, and what a failed write puts back.
     match fs::read(&p.path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Verdict::New, None),
-        Err(e) => (Verdict::Unreadable(e.to_string()), None),
-        Ok(b) if b == p.bytes => (Verdict::Same, None),
-        Ok(b) if is_ours(&b) => (Verdict::Ours, Some(b)),
-        Ok(b) => (Verdict::Foreign, Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Inspected {
+            verdict: Verdict::New,
+            old: None,
+            texalith_changed: false,
+        },
+        Err(e) => Inspected {
+            verdict: Verdict::Unreadable(e.to_string()),
+            old: None,
+            texalith_changed: false,
+        },
+        Ok(b) if b == p.bytes => Inspected {
+            verdict: Verdict::Same,
+            old: None,
+            texalith_changed: false,
+        },
+        Ok(b) => {
+            let (m, ours) = marker::inspect(&b);
+            if ours {
+                Inspected {
+                    verdict: Verdict::Ours,
+                    old: Some(b),
+                    texalith_changed: false,
+                }
+            } else {
+                let texalith_changed = m.is_some_and(|m| m.tool == marker::KEYWORD);
+                Inspected {
+                    verdict: Verdict::Foreign,
+                    old: Some(b),
+                    texalith_changed,
+                }
+            }
+        }
     }
 }
 
 /// `sources` are the files open in Texalith.
 pub fn check(p: &Planned, sources: &[PathBuf]) -> Verdict {
-    inspect(p, sources).0
+    inspect(p, sources).verdict
+}
+
+pub(crate) fn check_detail(p: &Planned, sources: &[PathBuf]) -> (Verdict, bool) {
+    let i = inspect(p, sources);
+    (i.verdict, i.texalith_changed)
+}
+
+fn candidate_matches(candidate: &Path, old: &[u8]) -> bool {
+    fs::metadata(candidate).is_ok_and(|m| m.is_file() && m.len() == old.len() as u64)
+        && fs::read(candidate).is_ok_and(|have| have == old)
 }
 
 static BACKUP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -109,21 +158,26 @@ fn write_backup_with(path: &Path, old: &[u8], use_hard_link: bool) -> io::Result
         name.file_stem().unwrap_or_default().to_string_lossy(),
         name.extension(),
     );
-    let seq = BACKUP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = dir.join(format!(".texalith-tmp-{}-{seq}", std::process::id()));
-    {
-        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    let tmp = if use_hard_link {
+        let seq = BACKUP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let t = dir.join(format!(".texalith-tmp-{}-{seq}", std::process::id()));
+        let mut f = OpenOptions::new().write(true).create_new(true).open(&t)?;
         if let Err(e) = f.write_all(old).and_then(|()| f.flush()) {
             drop(f);
-            let _ = fs::remove_file(&tmp);
+            let _ = fs::remove_file(&t);
             return Err(e);
         }
-    }
+        Some(t)
+    } else {
+        None
+    };
     let cleanup = |res: io::Result<PathBuf>| {
-        let _ = fs::remove_file(&tmp);
+        if let Some(t) = &tmp {
+            let _ = fs::remove_file(t);
+        }
         res
     };
-    let mut try_link = use_hard_link;
+    let mut try_link = tmp.is_some();
     for n in 1u64.. {
         let candidate = match (n, ext) {
             (1, _) => dir.join(name),
@@ -131,13 +185,14 @@ fn write_backup_with(path: &Path, old: &[u8], use_hard_link: bool) -> io::Result
             (_, None) => dir.join(format!("{stem}-{n}")),
         };
         if try_link {
-            match fs::hard_link(&tmp, &candidate) {
+            let tmp_path = tmp.as_deref().expect("checked");
+            match fs::hard_link(tmp_path, &candidate) {
                 Ok(()) => return cleanup(Ok(candidate)),
                 Err(e)
                     if e.kind() == ErrorKind::AlreadyExists
                         || (e.kind() == ErrorKind::PermissionDenied && candidate.is_dir()) =>
                 {
-                    if fs::read(&candidate).is_ok_and(|have| have == old) {
+                    if candidate_matches(&candidate, old) {
                         return cleanup(Ok(candidate));
                     }
                     continue;
@@ -163,7 +218,7 @@ fn write_backup_with(path: &Path, old: &[u8], use_hard_link: bool) -> io::Result
                 if e.kind() == ErrorKind::AlreadyExists
                     || (e.kind() == ErrorKind::PermissionDenied && candidate.is_dir()) =>
             {
-                if fs::read(&candidate).is_ok_and(|have| have == old) {
+                if candidate_matches(&candidate, old) {
                     return cleanup(Ok(candidate));
                 }
             }
@@ -221,7 +276,8 @@ pub fn write_report<'a>(
     let mut unchanged = vec![];
     let mut kept = vec![];
     for (i, p) in plan.into_iter().enumerate() {
-        match inspect(p, sources) {
+        let ins = inspect(p, sources);
+        match (ins.verdict, ins.old) {
             (Verdict::New, _) => todo.push((p, None)),
             (Verdict::Ours, old) => todo.push((p, old)),
             (Verdict::Same, _) => unchanged.push(p.path.clone()),
@@ -273,24 +329,42 @@ pub enum Unasked {
     Ask(Vec<Verdict>),
 }
 
+pub(crate) enum UnaskedDetail {
+    Written(Vec<PathBuf>),
+    Ask(Vec<(Verdict, bool)>),
+}
+
 /// The write of a Save nobody was asked about yet, with one look at the disk: when a file would be kept
 /// ([`Verdict::asks`]) nothing is written and every verdict comes back for the dialog.
-pub fn write_or_ask<'a>(
+pub(crate) fn write_or_ask_detail<'a>(
     plan: impl IntoIterator<Item = &'a Planned>,
     sources: &[PathBuf],
-) -> Result<Unasked, String> {
+) -> Result<UnaskedDetail, String> {
     let found: Vec<_> = plan.into_iter().map(|p| (p, inspect(p, sources))).collect();
-    if found.iter().any(|(_, (v, _))| v.asks()) {
-        return Ok(Unasked::Ask(
-            found.into_iter().map(|(_, (v, _))| v).collect(),
+    if found.iter().any(|(_, ins)| ins.verdict.asks()) {
+        return Ok(UnaskedDetail::Ask(
+            found
+                .into_iter()
+                .map(|(_, ins)| (ins.verdict, ins.texalith_changed))
+                .collect(),
         ));
     }
     let todo = found
         .into_iter()
-        .filter(|(_, (v, _))| *v != Verdict::Same)
-        .map(|(p, (_, old))| (p, old))
+        .filter(|(_, ins)| ins.verdict != Verdict::Same)
+        .map(|(p, ins)| (p, ins.old))
         .collect();
-    commit(todo).map(Unasked::Written)
+    commit(todo).map(UnaskedDetail::Written)
+}
+
+pub fn write_or_ask<'a>(
+    plan: impl IntoIterator<Item = &'a Planned>,
+    sources: &[PathBuf],
+) -> Result<Unasked, String> {
+    match write_or_ask_detail(plan, sources)? {
+        UnaskedDetail::Written(w) => Ok(Unasked::Written(w)),
+        UnaskedDetail::Ask(v) => Ok(Unasked::Ask(v.into_iter().map(|(v, _)| v).collect())),
+    }
 }
 
 /// `name`, or `name` with 1, 2, … before its extension: the first whose path in `folder` is none of `taken`.

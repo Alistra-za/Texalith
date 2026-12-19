@@ -399,3 +399,54 @@ fn start_write_reports_live_kept_when_target_becomes_source() {
     assert_eq!(status, Some(Ok("0 written, 1 kept".into())));
     fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn review_distinguishes_wrong_tool_marker_from_changed_texalith_file() {
+    let d = temp("wrong-tool");
+    let target = d.join("ao.png");
+    let mut wrong = texalith::marker::Marker {
+        tool: "OtherTool".into(),
+        version: "1.0".into(),
+        kind: MapKind::Ao,
+        pixels_sha256: String::new(),
+        source_path: "a.png".into(),
+        source_sha256: "00".into(),
+        settings: serde_json::json!({}),
+        span_texels: None,
+        master_sha256: None,
+    };
+    let px = vec![0.0f32; 4 * 4];
+    wrong.pixels_sha256 = texalith::marker::gray16_sha256(&px);
+    // Encode directly because encode_gray16 forces tool = "Texalith".
+    let mut png = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut png, 4, 4);
+        e.set_color(png::ColorType::Grayscale);
+        e.set_depth(png::BitDepth::Sixteen);
+        let itxt = png::text_metadata::ITXtChunk::new(
+            texalith::marker::KEYWORD,
+            serde_json::to_string(&wrong).unwrap(),
+        );
+        let mut w = e.write_header().unwrap();
+        w.write_text_chunk(&itxt).unwrap();
+        w.write_image_data(&[0u8; 32]).unwrap();
+    }
+    fs::write(&target, &png).unwrap();
+
+    let r = review(
+        vec![(
+            MapKind::Ao,
+            Planned {
+                path: target,
+                bytes: b"different".to_vec(),
+            },
+        )],
+        &[],
+    );
+    assert_eq!(r.rows[0].verdict, Verdict::Foreign);
+    assert_eq!(
+        r.rows[0].reason.as_deref(),
+        Some("Not made by Texalith, or its marker was removed")
+    );
+    fs::remove_dir_all(&d).unwrap();
+}

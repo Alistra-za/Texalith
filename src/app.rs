@@ -418,12 +418,19 @@ impl App {
             ui.add_space(8.0);
             ui.selectable_value(flat, false, "3D");
             ui.selectable_value(flat, true, "2D");
-            if cube && !*flat {
+            if cube && !*flat && self.cube.outputs.is_some() {
                 ui.label(CUBE_BALL);
             }
         });
+        if !self.is_flat() {
+            if self.preview_dirty {
+                self.preview_dirty = false;
+                self.push_maps();
+            }
+            return self.viewport(ui);
+        }
         if cube && self.cube.outputs.is_none() {
-            // In either view: without a cube the ball would be the plain True PBR one.
+            // In 2D view: without a cube there are no faces to draw.
             // A source open with no type picked (every square image) is waiting on the user, not a file.
             let text = match (&self.cube.opened, self.cube.settings.source) {
                 (Some(_), None) => "Pick a Source type to see its faces here.",
@@ -432,13 +439,6 @@ impl App {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| ui.label(text));
             return;
-        }
-        if !self.is_flat() {
-            if self.preview_dirty {
-                self.preview_dirty = false;
-                self.push_maps();
-            }
-            return self.viewport(ui);
         }
         if let (true, Some(o)) = (cube, self.cube.outputs.clone()) {
             return crate::cube::view::draw(ui, &o.cube, &mut self.cube_texture);

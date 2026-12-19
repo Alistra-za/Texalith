@@ -64,13 +64,32 @@ pub fn made(out: &Outputs, k: MapKind) -> bool {
     }
 }
 
+/// Stack-backed list of available maps in save order (no per-frame heap allocation).
+pub struct Kinds {
+    items: [MapKind; 6],
+    len: usize,
+}
+
+impl std::ops::Deref for Kinds {
+    type Target = [MapKind];
+
+    fn deref(&self) -> &[MapKind] {
+        &self.items[..self.len]
+    }
+}
+
 /// The maps `out` holds, in save order. Normal is the preview's normal, which every source has.
-pub fn kinds(out: &Outputs) -> Vec<MapKind> {
+pub fn kinds(out: &Outputs) -> Kinds {
     use MapKind::*;
-    [HeightData, Parallax, Normal, Ao, Curvature, Cavity]
-        .into_iter()
-        .filter(|&k| k == Normal || gray(out, k).is_some())
-        .collect()
+    let mut items = [HeightData; 6];
+    let mut len = 0;
+    for k in [HeightData, Parallax, Normal, Ao, Curvature, Cavity] {
+        if k == Normal || gray(out, k).is_some() {
+            items[len] = k;
+            len += 1;
+        }
+    }
+    Kinds { items, len }
 }
 
 pub fn image(out: &Outputs, k: MapKind) -> egui::ColorImage {

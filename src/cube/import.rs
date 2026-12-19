@@ -922,19 +922,14 @@ mod tests {
             }
         }
         let cube = photo_project(&port, 32);
-        // Back seam sits between face -X (left edge) and face +X (right edge), or at u=0.
-        // Sample directly on the virtual meridian from -Z/back equator directions.
-        let left = fetch(&cube, dir_from_az(std::f32::consts::PI - 0.02));
-        let right = fetch(&cube, dir_from_az(std::f32::consts::PI + 0.02));
+        // The u = 0 / u = 1 wrap seam sits along world west [-1, 0, 0] (see panorama_mapping_matches_the_in_game_check).
+        let left = fetch(&cube, [-1.0, -0.02, 0.0]);
+        let right = fetch(&cube, [-1.0, 0.02, 0.0]);
         for c in 0..3 {
             assert!(
                 (left[c] - right[c]).abs() < 0.05,
                 "portrait wrap seam discontinuity ch {c}: {left:?} vs {right:?}"
             );
         }
-    }
-
-    fn dir_from_az(az: f32) -> [f32; 3] {
-        [az.sin(), az.cos(), 0.0]
     }
 }

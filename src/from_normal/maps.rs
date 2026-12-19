@@ -3,7 +3,7 @@
 use super::ao::march_with_progress;
 use super::master::{Green, Master};
 use super::solve::curvature_lines;
-use super::{dims, percentile, AoOpts};
+use super::{dims, percentile_in_place, AoOpts};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use texcore::image::Rgba32F;
@@ -135,13 +135,21 @@ pub(crate) fn blur(h: &[f64], w: usize, hgt: usize, sigma: f64, wrap: bool) -> V
     out
 }
 
-/// p99.5 of `|h − median|`, the relief scale Depth is measured against; with the median.
-fn relief(h: &[f64]) -> (f64, f64) {
-    let med = percentile(h.to_vec(), 0.5);
-    (
-        med,
-        percentile(h.iter().map(|v| (v - med).abs()).collect(), 0.995),
-    )
+/// Median, p99.5 of `|h − median|` (the relief scale Depth is measured against), and optional p99.5 of `h`
+/// using one scratch allocation.
+fn relief_stats(h: &[f64], need_top: bool) -> (f64, f64, f64) {
+    let mut scratch = h.to_vec();
+    let med = percentile_in_place(&mut scratch, 0.5);
+    let top = if need_top {
+        percentile_in_place(&mut scratch, 0.995)
+    } else {
+        0.0
+    };
+    for v in &mut scratch {
+        *v = (*v - med).abs();
+    }
+    let r = percentile_in_place(&mut scratch, 0.995);
+    (med, r, top)
 }
 
 /// The Parallax map from the master: median pivot (Mid-grey) or p99.5 top (White), gain from Depth, a soft knee on
@@ -157,7 +165,7 @@ pub fn parallax(m: &Master, o: &ParallaxOpts) -> (Gray, ParallaxReport) {
         )),
         false => std::borrow::Cow::Borrowed(&m.h),
     };
-    let (med, r) = relief(&h);
+    let (med, r, top) = relief_stats(&h, o.flat == FlatLevel::White);
     let gray = |px| Gray {
         width: m.width,
         height: m.height,
@@ -180,11 +188,6 @@ pub fn parallax(m: &Master, o: &ParallaxOpts) -> (Gray, ParallaxReport) {
     let depth = f64::from(o.depth.clamp(0.01, 1.0));
     let g = depth * 0.5 / r;
     let margin = f64::from(MARGIN);
-    let top = if o.flat == FlatLevel::White {
-        percentile(h.to_vec(), 0.995)
-    } else {
-        0.0
-    };
     let mut clipped = 0usize;
     let px: Vec<f32> = h
         .iter()
@@ -192,14 +195,18 @@ pub fn parallax(m: &Master, o: &ParallaxOpts) -> (Gray, ParallaxReport) {
             let p = match o.flat {
                 FlatLevel::MidGrey => {
                     let x = g * (v - med);
-                    let k = knee(x.abs(), 0.5 * depth, 0.5 - margin);
+                    let l = 0.5 - margin;
+                    let a = (0.5 * depth).min(l - 0.5 * margin);
+                    let k = knee(x.abs(), a, l);
                     clipped += usize::from(k != x.abs());
                     0.5 + k.copysign(x)
                 }
                 FlatLevel::White => {
                     let raw = g * (top - v);
                     let y = raw.max(0.0);
-                    let k = knee(y, depth, 1.0 - margin);
+                    let l = 1.0 - margin;
+                    let a = depth.min(l - margin);
+                    let k = knee(y, a, l);
                     clipped += usize::from(k != raw);
                     1.0 - k
                 }
@@ -223,7 +230,7 @@ pub fn parallax(m: &Master, o: &ParallaxOpts) -> (Gray, ParallaxReport) {
 
 /// The Depth at which the Parallax map is exactly as deep as the normal implies, clamped to 0.01 to 1.0.
 pub fn match_depth(m: &Master) -> f32 {
-    let (_, r) = relief(&m.h);
+    let (_, r, _) = relief_stats(&m.h, false);
     if r.is_nan() || r < 1e-12 {
         return 0.9;
     }
@@ -757,21 +764,82 @@ pub(crate) mod tests {
         }
     }
 
+    /// Scharr's y derivative of a wrapped height, the test's own copy.
+    fn scharr_q(m: &Master) -> Vec<f64> {
+        let (w, h) = (m.width as isize, m.height as isize);
+        let at = |x: isize, y: isize| m.h[(y.rem_euclid(h) * w + x.rem_euclid(w)) as usize];
+        (0..h)
+            .flat_map(|y| (0..w).map(move |x| (y, x)))
+            .map(|(y, x)| {
+                let d = |dx| at(x + dx, y + 1) - at(x + dx, y - 1);
+                (3.0 * d(-1) + 10.0 * d(0) + 3.0 * d(1)) / 32.0
+            })
+            .collect()
+    }
+
+    #[test]
+    fn parallax_knee_stays_smooth_at_full_depth() {
+        let mut h = sine(64, 1.0);
+        // Two distinct outliers just past the knee (r ≈ 1.0, knee ≈ 0.937 for MidGrey / 0.937 for White).
+        // Under a hard clamp at depth=1.0 both collapse onto MARGIN (0.03137255).
+        let (med, r, top) = relief_stats(&h, true);
+        h[0] = med - r * 0.97;
+        h[1] = med - r * 1.1;
+        assert!(h[0] < top && h[1] < h[0]);
+        let m = master_of(&h, 64, 64);
+        for flat in [FlatLevel::MidGrey, FlatLevel::White] {
+            let (g, _) = parallax(
+                &m,
+                &ParallaxOpts {
+                    depth: 1.0,
+                    flat,
+                    ..Default::default()
+                },
+            );
+            assert!(
+                g.px[0] > g.px[1] && g.px[1] > MARGIN,
+                "{flat:?}: outliers collapsed at depth=1.0 ({} vs {}, margin {MARGIN})",
+                g.px[0],
+                g.px[1]
+            );
+        }
+    }
+
     #[test]
     fn normal_from_height_round_trips_through_slopes() {
-        let m = master_of(&sine(256, 3.0), 256, 256);
-        let n = normal_from_height(&m, Green::Directx);
-        let back = crate::from_normal::slopes(&n, 256, 256, false);
-        let want = scharr_p(&m);
-        let d = back
+        let n = 256usize;
+        let h: Vec<f64> = (0..n * n)
+            .map(|i| {
+                let (x, y) = ((i % n) as f64, (i / n) as f64);
+                3.0 * (2.0 * std::f64::consts::PI * x / 64.0).sin()
+                    + 2.5 * (2.0 * std::f64::consts::PI * y / 64.0).cos()
+            })
+            .collect();
+        let m = master_of(&h, n as u32, n as u32);
+        let norm = normal_from_height(&m, Green::Directx);
+        let back = crate::from_normal::slopes(&norm, n as u32, n as u32, false);
+        let want_p = scharr_p(&m);
+        let want_q = scharr_q(&m);
+        let dp = back
             .p
             .iter()
-            .zip(&want)
+            .zip(&want_p)
             .map(|(a, b)| (a - b).abs())
             .fold(0.0, f64::max);
-        assert!(d < 1e-3, "slope differs by {d}");
+        let dq = back
+            .q
+            .iter()
+            .zip(&want_q)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max);
+        assert!(dp < 1e-3, "p slope differs by {dp}");
+        assert!(dq < 1e-3, "q slope differs by {dq}");
         let gl = normal_from_height(&m, Green::Opengl);
-        assert!((gl[300][1] - (1.0 - n[300][1])).abs() < 1e-6);
+        let i = norm
+            .iter()
+            .position(|v| (v[1] - 0.5).abs() > 0.1)
+            .expect("expected texel with nonzero y slope");
+        assert!((gl[i][1] - (1.0 - norm[i][1])).abs() < 1e-6);
     }
 
     #[test]

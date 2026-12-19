@@ -102,14 +102,8 @@ const SEAM_HINT: f64 = 2.0;
 const DETECT_SIZE: u32 = 1024;
 const GREEN_SIZE: u32 = 512;
 
-/// `s` resampled to `size` (slopes are not rescaled); the full-size tilt is kept.
-// shortcut: bilinear on an axis that grows while the other shrinks (non-power-of-two sources), where Tessalith
-// enlarges first and then area-filters; move to that if such sources show aliasing.
-fn resize(s: &Slopes, size: (u32, u32)) -> Slopes {
-    if (s.width, s.height) == size {
-        return s.clone();
-    }
-    let img = Rgba32F {
+fn slopes_to_rgba(s: &Slopes) -> Rgba32F {
+    Rgba32F {
         width: s.width,
         height: s.height,
         px: s
@@ -118,14 +112,20 @@ fn resize(s: &Slopes, size: (u32, u32)) -> Slopes {
             .zip(&s.q)
             .map(|(&p, &q)| [p as f32, q as f32, 0.0, 0.0])
             .collect(),
-    };
-    let r = resample(&img, size);
+    }
+}
+
+/// Resampled slopes (not rescaled); the full-size tilt is kept.
+// shortcut: bilinear on an axis that grows while the other shrinks (non-power-of-two sources), where Tessalith
+// enlarges first and then area-filters; move to that if such sources show aliasing.
+fn resize_rgba(img: &Rgba32F, tilt: (f64, f64), size: (u32, u32)) -> Slopes {
+    let r = resample(img, size);
     Slopes {
         width: size.0,
         height: size.1,
         p: r.px.iter().map(|v| f64::from(v[0])).collect(),
         q: r.px.iter().map(|v| f64::from(v[1])).collect(),
-        tilt: s.tilt,
+        tilt,
     }
 }
 
@@ -175,25 +175,38 @@ pub fn build(
             let full = slopes(&img.px, src.0, src.1, false);
             report.tilt_deg = tilt_deg(&full);
             step()?;
-            report.seam_ratio =
-                detect::seam_ratio(&resize(&full, dims(src, longer.min(DETECT_SIZE)))) as f32;
+            // Built once lazily so detect, green guess, and final resize share one Rgba32F conversion.
+            let mut full_rgba: Option<Rgba32F> = None;
+            let detect_dims = dims(src, longer.min(DETECT_SIZE));
+            report.seam_ratio = if detect_dims == src {
+                detect::seam_ratio(&full) as f32
+            } else {
+                let rgba = full_rgba.get_or_insert_with(|| slopes_to_rgba(&full));
+                detect::seam_ratio(&resize_rgba(rgba, full.tilt, detect_dims)) as f32
+            };
             step()?;
             let (green, guessed, sure) = match o.green {
                 Some(g) => (g, false, true),
                 None => {
-                    let (g, sure) = detect::guess_green(
-                        &resize(&full, dims(src, longer.min(GREEN_SIZE))),
-                        wrap,
-                    );
+                    let green_dims = dims(src, longer.min(GREEN_SIZE));
+                    let (g, sure) = if green_dims == src {
+                        detect::guess_green(&full, wrap)
+                    } else {
+                        let rgba = full_rgba.get_or_insert_with(|| slopes_to_rgba(&full));
+                        detect::guess_green(&resize_rgba(rgba, full.tilt, green_dims), wrap)
+                    };
                     (g, true, sure)
                 }
             };
             (report.green, report.green_guessed, report.green_sure) = (green, guessed, sure);
             step()?;
             let mut s = if size == src {
+                drop(full_rgba);
                 full
             } else {
-                let r = resize(&full, size);
+                let rgba = full_rgba.get_or_insert_with(|| slopes_to_rgba(&full));
+                let r = resize_rgba(rgba, full.tilt, size);
+                drop(full_rgba);
                 drop(full);
                 r
             };

@@ -1,5 +1,5 @@
 //! Saving the From normal outputs: the files to write, what the overwrite dialog shows, and the write.
-use crate::export::{self, check, Planned, Unasked, Verdict};
+use crate::export::{self, check_detail, Planned, UnaskedDetail, Verdict};
 use crate::from_normal::files::{base_name, gray_png, normal_png, out_name};
 use crate::from_normal::input::Kind;
 use crate::from_normal::open::Opened;
@@ -112,24 +112,26 @@ pub struct Review {
 /// Checks every planned file against the disk; every row starts on Keep, with a backup. `sources` are the files
 /// open in Texalith.
 pub fn review(plan: Vec<(MapKind, Planned)>, sources: &[PathBuf]) -> Review {
-    let verdicts = plan.iter().map(|(_, p)| check(p, sources)).collect();
+    let verdicts = plan.iter().map(|(_, p)| check_detail(p, sources)).collect();
     rows(plan, verdicts, sources.to_vec())
 }
 
-/// The review of `plan` with the `verdicts` a check gave, one per planned file.
-fn rows(plan: Vec<(MapKind, Planned)>, verdicts: Vec<Verdict>, sources: Vec<PathBuf>) -> Review {
+/// The review of `plan` with the `(verdict, texalith_changed)` pairs a check gave, one per planned file.
+fn rows(
+    plan: Vec<(MapKind, Planned)>,
+    verdicts: Vec<(Verdict, bool)>,
+    sources: Vec<PathBuf>,
+) -> Review {
     let rows = plan
         .into_iter()
         .zip(verdicts)
-        .map(|((kind, planned), verdict)| {
+        .map(|((kind, planned), (verdict, texalith_changed))| {
             let reason = match &verdict {
                 Verdict::Foreign => Some(
-                    match std::fs::read(&planned.path)
-                        .ok()
-                        .is_some_and(|b| marker::fits(&b) && marker::read(&b).is_some())
-                    {
-                        true => "Made by Texalith, then changed",
-                        false => "Not made by Texalith, or its marker was removed",
+                    if texalith_changed {
+                        "Made by Texalith, then changed"
+                    } else {
+                        "Not made by Texalith, or its marker was removed"
                     }
                     .to_string(),
                 ),
@@ -310,9 +312,9 @@ pub fn start(
 ) -> Saving {
     run(ctx, say, move || {
         let plan = encode();
-        match export::write_or_ask(plan.iter().map(|(_, p)| p), &sources) {
-            Ok(Unasked::Written(w)) => Saved::Done(Ok(w), 0),
-            Ok(Unasked::Ask(verdicts)) => Saved::Ask(rows(plan, verdicts, sources)),
+        match export::write_or_ask_detail(plan.iter().map(|(_, p)| p), &sources) {
+            Ok(UnaskedDetail::Written(w)) => Saved::Done(Ok(w), 0),
+            Ok(UnaskedDetail::Ask(verdicts)) => Saved::Ask(rows(plan, verdicts, sources)),
             Err(e) => Saved::Done(Err(e), 0),
         }
     })

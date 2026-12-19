@@ -81,13 +81,18 @@ pub fn tilt_deg(s: &Slopes) -> f32 {
     s.tilt.0.hypot(s.tilt.1).atan().to_degrees() as f32
 }
 
-/// The sorted value at index `round(q·(n − 1))` (as `fit`'s p95); 0 when empty. Selection, not a full sort.
-fn percentile(mut v: Vec<f64>, q: f64) -> f64 {
+/// The sorted value at index `round(q·(n − 1))` (as `fit`'s p95); 0 when empty. Selection in place, not a full sort.
+pub(crate) fn percentile_in_place(v: &mut [f64], q: f64) -> f64 {
     if v.is_empty() {
         return 0.0;
     }
     let i = (v.len().saturating_sub(1) as f64 * q).round() as usize;
     *v.select_nth_unstable_by(i, f64::total_cmp).1
+}
+
+/// The sorted value at index `round(q·(n − 1))` (as `fit`'s p95); 0 when empty. Selection, not a full sort.
+fn percentile(mut v: Vec<f64>, q: f64) -> f64 {
+    percentile_in_place(&mut v, q)
 }
 
 /// The one size ceiling for every output (spike 6: a 4K solve takes at most 2.1 s and 1.7 GB).
